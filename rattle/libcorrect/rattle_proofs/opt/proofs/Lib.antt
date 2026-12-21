@@ -1,0 +1,54 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, cond, eqb, false, leb, min, true
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Lemmas.Numbers.Simd use get_or-select_lanes, get_or-zip_with, lanes, length-bools
+from native.Bits use bit_laws
+use Rattle.libcorrect_opt.crate.needs
+from Rattle.libcorrect_opt.specs use acs_err, acs_hist, lane_u16, lane_u8, wrap_add_u16, wrap_sub_u16
+from native.List use elements, get_or, get_or-map_same, get_or-replicate, length, length-set, length-zip_with, replicate
+from std.List use List, zip_with
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, auto, elements, lanes, bit_laws, length-set, get_or-zip_with, get_or-replicate, get_or-select_lanes)
+
+pub simd_bin_u16 :
+    (op : ℕ → ℕ → ℕ) (a b r : List ℕ) (l : ℕ)
+    → r ≡ zip_with op a b
+    → l < length a → l < length b
+    → lane_u16 r l ≡ op (lane_u16 a l) (lane_u16 b l)
+simd_bin_u16 op a b r l eq ia ib =
+    ap (λ xs. get_or xs l 0) eq ∙ get_or-zip_with op a b l 0 0 0 ia ib
+
+pub viterbi_acs_16_opt-returns-clause-errs {𝓁} : needs.viterbi_acs_16_opt-returns-clause-errs-goal {𝓁}
+viterbi_acs_16_opt-returns-clause-errs known l lt =
+    let hlo = simd_bin_u16 wrap_add_u16 known.args.low_past known.args.low_d known.add-low_err.result l known.add-low_err.ensures.value omega omega in
+    let hhi = simd_bin_u16 wrap_add_u16 known.args.high_past known.args.high_d known.add-high_err.result l known.add-high_err.ensures.value omega omega in
+    let hmn = simd_bin_u16 min known.add-low_err.result known.add-high_err.result known.simd_min-best.result l known.simd_min-best.ensures.value omega omega in
+    grind_qf only (hlo, hhi, hmn)
+
+pub viterbi_acs_16_opt-returns-clause-hist {𝓁} : needs.viterbi_acs_16_opt-returns-clause-hist-goal {𝓁}
+viterbi_acs_16_opt-returns-clause-hist known l lt =
+    let hlo = simd_bin_u16 wrap_add_u16 known.args.low_past known.args.low_d known.add-low_err.result l known.add-low_err.ensures.value omega omega in
+    let hhi = simd_bin_u16 wrap_add_u16 known.args.high_past known.args.high_d known.add-high_err.result l known.add-high_err.ensures.value omega omega in
+    let hmn = simd_bin_u16 min known.add-low_err.result known.add-high_err.result known.simd_min-best.result l known.simd_min-best.ensures.value omega omega in
+    let heq = ap (λ xs. get_or xs l false) known.simd_eq-eq_low.ensures.value ∙
+              get_or-zip_with eqb known.simd_min-best.result known.add-low_err.result l 0 0 false omega omega in
+    let hs0 : get_or known.splat.result l 0 ≡ 0 = grind (get_or-replicate, known.splat.ensures.value, lt) in
+    let hs1 : get_or known.splat-2.result l 0 ≡ 1 = grind (get_or-replicate, known.splat-2.ensures.value, lt) in
+    let hlen_b = ap length known.simd_eq-eq_low.ensures.value ∙
+                 length-zip_with eqb known.simd_min-best.result known.add-low_err.result in
+    let hsel = ap (λ xs. get_or xs l 0) known.select-hist_u16.ensures.value ∙
+               get_or-select_lanes _ known.splat.result known.splat-2.result l 0
+                   (omega (hlen_b, lt))
+                   (grind (known.splat.ensures.value, lt))
+                   (grind (known.splat-2.ensures.value, lt)) in
+    let hcast = ap (λ xs. get_or xs l 0) known.cast-hist.ensures.value ∙
+                get_or-map_same known.select-hist_u16.result 0 l _ omega in
+    grind_qf only (hlo, hhi, hmn, heq, hs0, hs1, hsel, hcast)
+
+pub renormalize_16_opt-returns {𝓁} : needs.renormalize_16_opt-returns-goal {𝓁}
+renormalize_16_opt-returns known l lt =
+    simd_bin_u16 wrap_sub_u16 known.args.v known.args.min_v known.sub.result l known.sub.ensures.value omega omega

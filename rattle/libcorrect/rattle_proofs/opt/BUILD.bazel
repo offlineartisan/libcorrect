@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "libcorrect_opt",
+    deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "libcorrect_opt_test",
+    crate = ":libcorrect_opt",
+)

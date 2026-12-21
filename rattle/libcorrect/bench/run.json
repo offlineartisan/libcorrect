@@ -1,0 +1,122 @@
+{
+  "slug": "libcorrect",
+  "rounds": 15,
+  "inner_rounds": 7,
+  "seed": 20261221,
+  "cpu": 0,
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "git_commit": "3f061fd1999f28865971af626d9d06b42d8d862a",
+  "platform": "Linux-7.3.6-11-omarchy-x86_64-with-glibc2.44",
+  "summary": {
+    "conv_encode_r12_k7_256B": {
+      "orig_us": 6.03,
+      "orig_p99_us": 6.478,
+      "rattle_opt_us": 1.814,
+      "rattle_opt_p99_us": 1.896,
+      "backport_us": 1.434,
+      "backport_p99_us": 1.805,
+      "rattle_speedup": 3.324,
+      "backport_speedup": 4.205,
+      "capture_pct": 109.0
+    },
+    "conv_decode_hard_r12_k7_256B": {
+      "orig_us": 270.252,
+      "orig_p99_us": 319.725,
+      "rattle_opt_us": 28.998,
+      "rattle_opt_p99_us": 31.276,
+      "backport_us": 24.036,
+      "backport_p99_us": 27.162,
+      "rattle_speedup": 9.32,
+      "backport_speedup": 11.244,
+      "capture_pct": 102.1
+    },
+    "conv_decode_soft_r12_k7_256B": {
+      "orig_us": 270.332,
+      "orig_p99_us": 448.528,
+      "rattle_opt_us": 27.295,
+      "rattle_opt_p99_us": 29.78,
+      "backport_us": 18.939,
+      "backport_p99_us": 23.811,
+      "rattle_speedup": 9.904,
+      "backport_speedup": 14.274,
+      "capture_pct": 103.4
+    },
+    "conv_decode_soft_r13_k7_256B": {
+      "orig_us": 424.309,
+      "orig_p99_us": 521.833,
+      "rattle_opt_us": 28.816,
+      "rattle_opt_p99_us": 32.232,
+      "backport_us": 21.283,
+      "backport_p99_us": 24.85,
+      "rattle_speedup": 14.725,
+      "backport_speedup": 19.937,
+      "capture_pct": 101.9
+    },
+    "conv_decode_soft_r12_k9_128B": {
+      "orig_us": 745.771,
+      "orig_p99_us": 966.388,
+      "rattle_opt_us": 48.304,
+      "rattle_opt_p99_us": 51.547,
+      "backport_us": 29.442,
+      "backport_p99_us": 37.691,
+      "rattle_speedup": 15.439,
+      "backport_speedup": 25.33,
+      "capture_pct": 102.7
+    },
+    "rs_encode_255_223": {
+      "orig_us": 4.741,
+      "orig_p99_us": 6.964,
+      "rattle_opt_us": 0.808,
+      "rattle_opt_p99_us": 0.838,
+      "backport_us": 0.768,
+      "backport_p99_us": 0.858,
+      "rattle_speedup": 5.868,
+      "backport_speedup": 6.173,
+      "capture_pct": 101.0
+    },
+    "rs_decode_255_223_16err": {
+      "orig_us": 12.949,
+      "orig_p99_us": 14.905,
+      "rattle_opt_us": 8.083,
+      "rattle_opt_p99_us": 9.129,
+      "backport_us": 2.81,
+      "backport_p99_us": 3.443,
+      "rattle_speedup": 1.602,
+      "backport_speedup": 4.608,
+      "capture_pct": 208.4
+    },
+    "rs_decode_255_223_16er_8err": {
+      "orig_us": 13.643,
+      "orig_p99_us": 15.665,
+      "rattle_opt_us": 8.182,
+      "rattle_opt_p99_us": 9.268,
+      "backport_us": 4.013,
+      "backport_p99_us": 4.779,
+      "rattle_speedup": 1.667,
+      "backport_speedup": 3.4,
+      "capture_pct": 176.3
+    },
+    "rs_decode_255_223_ccsds_16err": {
+      "orig_us": 12.578,
+      "orig_p99_us": 14.125,
+      "rattle_opt_us": 7.888,
+      "rattle_opt_p99_us": 8.642,
+      "backport_us": 1.818,
+      "backport_p99_us": 3.395,
+      "rattle_speedup": 1.595,
+      "backport_speedup": 6.919,
+      "capture_pct": 229.4
+    },
+    "end_to_end_sum": {
+      "orig_us": 1675.101,
+      "orig_p99_us": 2283.894,
+      "rattle_opt_us": 158.728,
+      "rattle_opt_p99_us": 169.808,
+      "backport_us": 105.941,
+      "backport_p99_us": 121.913,
+      "rattle_speedup": 10.553,
+      "backport_speedup": 15.812,
+      "capture_pct": 103.5
+    }
+  }
+}

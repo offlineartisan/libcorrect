@@ -1,0 +1,1307 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Roofline-optimized proved `#![total]` AVX2 SIMD kernels for `quiet/libcorrect` (Regime A).
+//!
+//! Targets all Stage 2 hotspots:
+//! - 16-lane AVX2 `u16x16` Viterbi ACS butterfly + `vpshufb` branch metric lookup + fused inner block
+//! - 16-lane AVX2 `u16x16` path-metric min-search & renormalization
+//! - 16-lane `vpshufb` GF(2^8) simultaneous Reed-Solomon syndrome evaluation & Chien root scan
+//! - `u8x32` / `u8x16` LFSR systematic Reed-Solomon encoder
+//! - Byte-wise zero-branch convolutional encoder (`rate = 2, 3`)
+
+use core::simd::ToBytes;
+use core::simd::prelude::*;
+
+ghost { from native.List use get_or };
+
+/// Proved 16-lane AVX2 `u16x16` Viterbi Add-Compare-Select (ACS) butterfly.
+///
+/// Computes `min(low_err, high_err)` (`vpminuw`) and exact tie-breaking
+/// `history = if low_err <= high_err { 0 } else { 1 }` via `vpcmpeqw` + `select`.
+#[inline(always)]
+pub fn viterbi_acs_16_opt(
+    low_past: u16x16,
+    high_past: u16x16,
+    low_d: u16x16,
+    high_d: u16x16,
+) -> (u16x16, u8x16)
+    ensures errs {
+        (l : ℕ) → l < 16 →
+            specs.lane_u16 result.0 l ≡ specs.acs_err
+                (specs.wrap_add_u16 (specs.lane_u16 low_past l) (specs.lane_u16 low_d l))
+                (specs.wrap_add_u16 (specs.lane_u16 high_past l) (specs.lane_u16 high_d l))
+    }
+    ensures hist {
+        (l : ℕ) → l < 16 →
+            specs.lane_u8 result.1 l ≡ specs.acs_hist
+                (specs.wrap_add_u16 (specs.lane_u16 low_past l) (specs.lane_u16 low_d l))
+                (specs.wrap_add_u16 (specs.lane_u16 high_past l) (specs.lane_u16 high_d l))
+    }
+{
+    let low_err = low_past + low_d;
+    let high_err = high_past + high_d;
+    let best = low_err.simd_min(high_err);
+    let eq_low = best.simd_eq(low_err);
+    let hist_u16 = eq_low.select(u16x16::splat(0), u16x16::splat(1));
+    let hist = hist_u16.cast::<u8>();
+    (best, hist)
+}
+
+/// Proved 16-lane AVX2 `u16x16` wrapping path-metric renormalization kernel.
+#[inline(always)]
+pub fn renormalize_16_opt(v: u16x16, min_v: u16x16) -> u16x16
+    ensures {
+        (l : ℕ) → l < 16 →
+            specs.lane_u16 result l ≡
+                specs.wrap_sub_u16 (specs.lane_u16 v l) (specs.lane_u16 min_v l)
+    }
+{
+    v - min_v
+}
+
+#[inline(always)]
+fn dup_u16x8(p: u16x8) -> u16x16 {
+    p.shuffle(p, [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7])
+}
+
+#[inline(always)]
+fn lookup_branch_u16x16(dist_lo: u8x16, dist_hi: u8x16, idx: u8x16) -> u16x16 {
+    let lo_b = dist_lo.swizzle_dyn(idx).cast::<u16>();
+    let hi_b = dist_hi.swizzle_dyn(idx).cast::<u16>();
+    lo_b | (hi_b << u16x16::splat(8))
+}
+
+#[inline(always)]
+fn viterbi_acs_sweep_soft(
+    read_errors: &[u16],
+    write_errors: &mut [u16],
+    history_row: &mut [u8],
+    low_sym: &[u8],
+    high_sym: &[u8],
+    dist_lo: u8x16,
+    dist_hi: u8x16,
+    highbit: usize,
+)
+    requires {
+        (highbit % 16 ≡ 0)
+        × (highbit ≤ length read_errors.now)
+        × (highbit ≤ length write_errors.old)
+        × (highbit ≤ length history_row.old)
+        × (highbit ≤ length low_sym.now)
+        × (highbit ≤ length high_sym.now)
+    }
+    ensures {
+        (length write_errors.new ≡ length write_errors.old)
+        × (length history_row.new ≡ length history_row.old)
+    }
+{
+    let highbase = highbit / 2;
+    let mut s: usize = 0;
+    while s < highbit {
+        let base = s / 2;
+        let p_lo = unsafe { u16x8::from_slice_unchecked(read_errors.split_at(base).1) };
+        let p_hi = unsafe { u16x8::from_slice_unchecked(read_errors.split_at(highbase + base).1) };
+        let low_past = dup_u16x8(p_lo);
+        let high_past = dup_u16x8(p_hi);
+
+        let idx_lo = unsafe { u8x16::from_slice_unchecked(low_sym.split_at(s).1) };
+        let idx_hi = unsafe { u8x16::from_slice_unchecked(high_sym.split_at(s).1) };
+        let low_d = lookup_branch_u16x16(dist_lo, dist_hi, idx_lo);
+        let high_d = lookup_branch_u16x16(dist_lo, dist_hi, idx_hi);
+
+        let (best, hist) = viterbi_acs_16_opt(low_past, high_past, low_d, high_d);
+        unsafe { best.copy_to_slice_unchecked(write_errors.split_at_mut(s).1) };
+        unsafe { hist.copy_to_slice_unchecked(history_row.split_at_mut(s).1) };
+        s += 16;
+    }
+}
+
+#[inline(always)]
+fn viterbi_acs_sweep_hard(
+    read_errors: &[u16],
+    write_errors: &mut [u16],
+    history_row: &mut [u8],
+    low_sym: &[u8],
+    high_sym: &[u8],
+    dist_lo: u8x16,
+    highbit: usize,
+)
+    requires {
+        (highbit % 16 ≡ 0)
+        × (highbit ≤ length read_errors.now)
+        × (highbit ≤ length write_errors.old)
+        × (highbit ≤ length history_row.old)
+        × (highbit ≤ length low_sym.now)
+        × (highbit ≤ length high_sym.now)
+    }
+    ensures {
+        (length write_errors.new ≡ length write_errors.old)
+        × (length history_row.new ≡ length history_row.old)
+    }
+{
+    let highbase = highbit / 2;
+    let mut s: usize = 0;
+    while s < highbit {
+        let base = s / 2;
+        let p_lo = unsafe { u16x8::from_slice_unchecked(read_errors.split_at(base).1) };
+        let p_hi = unsafe { u16x8::from_slice_unchecked(read_errors.split_at(highbase + base).1) };
+        let low_past = dup_u16x8(p_lo);
+        let high_past = dup_u16x8(p_hi);
+
+        let idx_lo = unsafe { u8x16::from_slice_unchecked(low_sym.split_at(s).1) };
+        let idx_hi = unsafe { u8x16::from_slice_unchecked(high_sym.split_at(s).1) };
+        let low_d = dist_lo.swizzle_dyn(idx_lo).cast::<u16>();
+        let high_d = dist_lo.swizzle_dyn(idx_hi).cast::<u16>();
+
+        let (best, hist) = viterbi_acs_16_opt(low_past, high_past, low_d, high_d);
+        unsafe { best.copy_to_slice_unchecked(write_errors.split_at_mut(s).1) };
+        unsafe { hist.copy_to_slice_unchecked(history_row.split_at_mut(s).1) };
+        s += 16;
+    }
+}
+
+/// Single-step AVX2 Viterbi ACS for arbitrary precomputed `distances` (up to 16 entries).
+pub fn viterbi_acs_step_opt(
+    read_errors: &[u16],
+    write_errors: &mut [u16],
+    history: &mut [u8],
+    low_sym: &[u8],
+    high_sym: &[u8],
+    distances: &[u16],
+    highbit: usize,
+)
+    requires {
+        (highbit % 16 ≡ 0)
+        × (highbit ≤ length read_errors.now)
+        × (highbit ≤ length write_errors.old)
+        × (highbit ≤ length history.old)
+        × (highbit ≤ length low_sym.now)
+        × (highbit ≤ length high_sym.now)
+        × (length distances.now ≤ 16)
+    }
+    ensures {
+        (length write_errors.new ≡ length write_errors.old)
+        × (length history.new ≡ length history.old)
+    }
+{
+    let mut lo_arr: [u8; 16] = [0; 16];
+    let mut hi_arr: [u8; 16] = [0; 16];
+    let mut i: usize = 0;
+    while i < distances.len() {
+        let d = distances[i];
+        lo_arr[i] = (d & 0xff) as u8;
+        hi_arr[i] = (d >> 8) as u8;
+        i += 1;
+    }
+    let dist_lo = u8x16::from_array(lo_arr);
+    let dist_hi = u8x16::from_array(hi_arr);
+    viterbi_acs_sweep_soft(
+        read_errors,
+        write_errors,
+        history,
+        low_sym,
+        high_sym,
+        dist_lo,
+        dist_hi,
+        highbit,
+    );
+}
+
+#[inline(always)]
+fn build_soft_r2_tables(s0: u8, s1: u8) -> (u8x16, u8x16) {
+    let a0 = s0 as u16;
+    let b0 = (255u8 - s0) as u16;
+    let a1 = s1 as u16;
+    let b1 = (255u8 - s1) as u16;
+    let d0 = a0 + a1;
+    let d1 = b0 + a1;
+    let d2 = a0 + b1;
+    let d3 = b0 + b1;
+    let lo = u8x16::from_array([
+        (d0 & 0xff) as u8, (d1 & 0xff) as u8, (d2 & 0xff) as u8, (d3 & 0xff) as u8,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]);
+    let hi = u8x16::from_array([
+        (d0 >> 8) as u8, (d1 >> 8) as u8, (d2 >> 8) as u8, (d3 >> 8) as u8,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]);
+    (lo, hi)
+}
+
+#[inline(always)]
+fn build_soft_r3_tables(s0: u8, s1: u8, s2: u8) -> (u8x16, u8x16) {
+    let a0 = s0 as u16;
+    let b0 = (255u8 - s0) as u16;
+    let a1 = s1 as u16;
+    let b1 = (255u8 - s1) as u16;
+    let a2 = s2 as u16;
+    let b2 = (255u8 - s2) as u16;
+    let d0 = a0 + a1 + a2;
+    let d1 = b0 + a1 + a2;
+    let d2 = a0 + b1 + a2;
+    let d3 = b0 + b1 + a2;
+    let d4 = a0 + a1 + b2;
+    let d5 = b0 + a1 + b2;
+    let d6 = a0 + b1 + b2;
+    let d7 = b0 + b1 + b2;
+    let lo = u8x16::from_array([
+        (d0 & 0xff) as u8, (d1 & 0xff) as u8, (d2 & 0xff) as u8, (d3 & 0xff) as u8,
+        (d4 & 0xff) as u8, (d5 & 0xff) as u8, (d6 & 0xff) as u8, (d7 & 0xff) as u8,
+        0, 0, 0, 0, 0, 0, 0, 0,
+    ]);
+    let hi = u8x16::from_array([
+        (d0 >> 8) as u8, (d1 >> 8) as u8, (d2 >> 8) as u8, (d3 >> 8) as u8,
+        (d4 >> 8) as u8, (d5 >> 8) as u8, (d6 >> 8) as u8, (d7 >> 8) as u8,
+        0, 0, 0, 0, 0, 0, 0, 0,
+    ]);
+    (lo, hi)
+}
+
+#[inline(always)]
+fn build_hard_r2_table(sym: u8) -> u8x16 {
+    let b0 = sym & 1;
+    let b1 = (sym >> 1) & 1;
+    let d0 = b0 + b1;
+    let d1 = (1 - b0) + b1;
+    let d2 = b0 + (1 - b1);
+    let d3 = (1 - b0) + (1 - b1);
+    u8x16::from_array([d0, d1, d2, d3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+}
+
+#[inline(always)]
+fn build_hard_r3_table(sym: u8) -> u8x16 {
+    let b0 = sym & 1;
+    let b1 = (sym >> 1) & 1;
+    let b2 = (sym >> 2) & 1;
+    let d0 = b0 + b1 + b2;
+    let d1 = (1 - b0) + b1 + b2;
+    let d2 = b0 + (1 - b1) + b2;
+    let d3 = (1 - b0) + (1 - b1) + b2;
+    let d4 = b0 + b1 + (1 - b2);
+    let d5 = (1 - b0) + b1 + (1 - b2);
+    let d6 = b0 + (1 - b1) + (1 - b2);
+    let d7 = (1 - b0) + (1 - b1) + (1 - b2);
+    u8x16::from_array([d0, d1, d2, d3, d4, d5, d6, d7, 0, 0, 0, 0, 0, 0, 0, 0])
+}
+
+/// Fused AVX2 soft-decision Viterbi inner-block kernel: processes `steps` consecutive
+/// trellis steps in a single call, eliminating per-step FFI overhead and `PairLookup`.
+/// Returns updated `read_is_a` (`0` or `1`).
+pub fn viterbi_inner_block_soft_opt(
+    soft: &[u8],
+    rate: usize,
+    low_sym: &[u8],
+    high_sym: &[u8],
+    errors_a: &mut [u16],
+    errors_b: &mut [u16],
+    history: &mut [u8],
+    highbit: usize,
+    hist_index: usize,
+    cap: usize,
+    steps: usize,
+    read_is_a_in: u8,
+) -> u8
+    requires {
+        ((rate ≡ 2) ⊎ (rate ≡ 3))
+        × (highbit % 16 ≡ 0)
+        × (0 < cap)
+        × (hist_index < cap)
+        × (steps ≤ 1000000)
+        × (highbit ≤ 4096)
+        × (cap ≤ 4096)
+        × (steps * rate ≤ length soft.now)
+        × (highbit ≤ length low_sym.now)
+        × (highbit ≤ length high_sym.now)
+        × (highbit ≤ length errors_a.old)
+        × (highbit ≤ length errors_b.old)
+        × (cap * highbit ≤ length history.old)
+    }
+    ensures {
+        (length errors_a.new ≡ length errors_a.old)
+        × (length errors_b.new ≡ length errors_b.old)
+        × (length history.new ≡ length history.old)
+        × ((result ≡ 0) ⊎ (result ≡ 1))
+    }
+{
+    let mut read_is_a: u8 = if read_is_a_in != 0 { 1 } else { 0 };
+    let mut hidx: usize = hist_index;
+    let mut t: usize = 0;
+    while t < steps {
+        let base_s = t * rate;
+        let (dist_lo, dist_hi) = if rate == 2 {
+            build_soft_r2_tables(soft[base_s], soft[base_s + 1])
+        } else {
+            build_soft_r3_tables(soft[base_s], soft[base_s + 1], soft[base_s + 2])
+        };
+        let hist_off = hidx * highbit;
+        let hist_row = history.split_at_mut(hist_off).1;
+        if read_is_a != 0 {
+            viterbi_acs_sweep_soft(
+                errors_a,
+                errors_b,
+                hist_row,
+                low_sym,
+                high_sym,
+                dist_lo,
+                dist_hi,
+                highbit,
+            );
+            read_is_a = 0;
+        } else {
+            viterbi_acs_sweep_soft(
+                errors_b,
+                errors_a,
+                hist_row,
+                low_sym,
+                high_sym,
+                dist_lo,
+                dist_hi,
+                highbit,
+            );
+            read_is_a = 1;
+        }
+        hidx += 1;
+        if hidx == cap {
+            hidx = 0;
+        }
+        t += 1;
+    }
+    read_is_a
+}
+
+/// Fused AVX2 hard-decision Viterbi inner-block kernel: processes `steps` consecutive
+/// trellis steps in a single call using 1-byte `vpshufb` branch metric lookup (high byte = 0).
+/// Returns updated `read_is_a` (`0` or `1`).
+pub fn viterbi_inner_block_hard_opt(
+    hard_syms: &[u8],
+    rate: usize,
+    low_sym: &[u8],
+    high_sym: &[u8],
+    errors_a: &mut [u16],
+    errors_b: &mut [u16],
+    history: &mut [u8],
+    highbit: usize,
+    hist_index: usize,
+    cap: usize,
+    steps: usize,
+    read_is_a_in: u8,
+) -> u8
+    requires {
+        ((rate ≡ 2) ⊎ (rate ≡ 3))
+        × (highbit % 16 ≡ 0)
+        × (0 < cap)
+        × (hist_index < cap)
+        × (steps ≤ 1000000)
+        × (highbit ≤ 4096)
+        × (cap ≤ 4096)
+        × (steps ≤ length hard_syms.now)
+        × (highbit ≤ length low_sym.now)
+        × (highbit ≤ length high_sym.now)
+        × (highbit ≤ length errors_a.old)
+        × (highbit ≤ length errors_b.old)
+        × (cap * highbit ≤ length history.old)
+    }
+    ensures {
+        (length errors_a.new ≡ length errors_a.old)
+        × (length errors_b.new ≡ length errors_b.old)
+        × (length history.new ≡ length history.old)
+        × ((result ≡ 0) ⊎ (result ≡ 1))
+    }
+{
+    let mut read_is_a: u8 = if read_is_a_in != 0 { 1 } else { 0 };
+    let mut hidx: usize = hist_index;
+    let mut t: usize = 0;
+    while t < steps {
+        let sym = hard_syms[t];
+        let dist_lo = if rate == 2 {
+            build_hard_r2_table(sym)
+        } else {
+            build_hard_r3_table(sym)
+        };
+        let hist_off = hidx * highbit;
+        let hist_row = history.split_at_mut(hist_off).1;
+        if read_is_a != 0 {
+            viterbi_acs_sweep_hard(
+                errors_a,
+                errors_b,
+                hist_row,
+                low_sym,
+                high_sym,
+                dist_lo,
+                highbit,
+            );
+            read_is_a = 0;
+        } else {
+            viterbi_acs_sweep_hard(
+                errors_b,
+                errors_a,
+                hist_row,
+                low_sym,
+                high_sym,
+                dist_lo,
+                highbit,
+            );
+            read_is_a = 1;
+        }
+        hidx += 1;
+        if hidx == cap {
+            hidx = 0;
+        }
+        t += 1;
+    }
+    read_is_a
+}
+
+#[inline(always)]
+fn store_u8x16_at(dst: &mut [u8], off: usize, v: u8x16)
+    requires { off + 16 ≤ length dst.old }
+    ensures { length dst.new ≡ length dst.old }
+{
+    unsafe { v.copy_to_slice_unchecked(dst.split_at_mut(off).1) };
+}
+
+#[inline(always)]
+fn store_u16x16_at(dst: &mut [u16], off: usize, v: u16x16)
+    requires { off + 16 ≤ length dst.old }
+    ensures { length dst.new ≡ length dst.old }
+{
+    unsafe { v.copy_to_slice_unchecked(dst.split_at_mut(off).1) };
+}
+
+#[inline(always)]
+fn lookup_u16x16_bytes(dist_bytes: u8x16, idx0: u8x16, idx1: u8x16) -> u16x16 {
+    let b0 = dist_bytes.swizzle_dyn(idx0);
+    let b1 = dist_bytes.swizzle_dyn(idx1);
+    u16x16::from_le_bytes(b0.shuffle(b1, [
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+        16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+    ]))
+}
+
+#[inline(always)]
+fn build_soft_r2_bytes(s0: u8, s1: u8) -> u8x16 {
+    let a0 = s0 as u16;
+    let b0 = (255u8 - s0) as u16;
+    let a1 = s1 as u16;
+    let b1 = (255u8 - s1) as u16;
+    u16x8::from_array([a0 + a1, b0 + a1, a0 + b1, b0 + b1, 0, 0, 0, 0]).to_le_bytes()
+}
+
+#[inline(always)]
+fn build_soft_r3_bytes(s0: u8, s1: u8, s2: u8) -> u8x16 {
+    let a0 = s0 as u16;
+    let b0 = (255u8 - s0) as u16;
+    let a1 = s1 as u16;
+    let b1 = (255u8 - s1) as u16;
+    let a2 = s2 as u16;
+    let b2 = (255u8 - s2) as u16;
+    u16x8::from_array([
+        a0 + a1 + a2,
+        b0 + a1 + a2,
+        a0 + b1 + a2,
+        b0 + b1 + a2,
+        a0 + a1 + b2,
+        b0 + a1 + b2,
+        a0 + b1 + b2,
+        b0 + b1 + b2,
+    ])
+    .to_le_bytes()
+}
+
+/// Register-resident AVX2 K=7 (`highbit = 64`) soft-decision Viterbi inner-block kernel.
+/// Holds all 64 `u16` path metrics in four `u16x16` registers (`e0..e3`) across all `steps`
+/// with zero path-metric memory traffic and 2-`vpshufb` 16-lane branch metric lookup.
+pub fn viterbi_inner_k7_soft_opt(
+    soft: &[u8],
+    sym_b: &[u8],
+    errors: &mut [u16],
+    history: &mut [u8],
+    rate: usize,
+    hist_index: usize,
+    cap: usize,
+    steps: usize,
+)
+    requires {
+        ((rate ≡ 2) ⊎ (rate ≡ 3))
+        × (0 < cap)
+        × (hist_index < cap)
+        × (steps ≤ 1000000)
+        × (cap ≤ 4096)
+        × (steps * rate ≤ length soft.now)
+        × (256 ≤ length sym_b.now)
+        × (64 ≤ length errors.old)
+        × (cap * 64 ≤ length history.old)
+    }
+    ensures {
+        (length errors.new ≡ length errors.old)
+        × (length history.new ≡ length history.old)
+    }
+{
+    let mut e0 = unsafe { u16x16::from_slice_unchecked(errors) };
+    let mut e1 = unsafe { u16x16::from_slice_unchecked(errors.split_at(16).1) };
+    let mut e2 = unsafe { u16x16::from_slice_unchecked(errors.split_at(32).1) };
+    let mut e3 = unsafe { u16x16::from_slice_unchecked(errors.split_at(48).1) };
+
+    let mut hidx: usize = hist_index;
+    if rate == 2 {
+        let mut t: usize = 0;
+        while t < steps {
+            let db = build_soft_r2_bytes(soft[t * 2], soft[t * 2 + 1]);
+            let (lp0, lp1) = e0.interleave(e0);
+            let (lp2, lp3) = e1.interleave(e1);
+            let (hp0, hp1) = e2.interleave(e2);
+            let (hp2, hp3) = e3.interleave(e3);
+
+            let l0 = lookup_u16x16_bytes(
+                db,
+                unsafe { u8x16::from_slice_unchecked(sym_b) },
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(16).1) },
+            );
+            let h0_d = lookup_u16x16_bytes(
+                db,
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(128).1) },
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(144).1) },
+            );
+            let (ne0, hb0) = viterbi_acs_16_opt(lp0, hp0, l0, h0_d);
+
+            let l1 = lookup_u16x16_bytes(
+                db,
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(32).1) },
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(48).1) },
+            );
+            let h1_d = lookup_u16x16_bytes(
+                db,
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(160).1) },
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(176).1) },
+            );
+            let (ne1, hb1) = viterbi_acs_16_opt(lp1, hp1, l1, h1_d);
+
+            let l2 = lookup_u16x16_bytes(
+                db,
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(64).1) },
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(80).1) },
+            );
+            let h2_d = lookup_u16x16_bytes(
+                db,
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(192).1) },
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(208).1) },
+            );
+            let (ne2, hb2) = viterbi_acs_16_opt(lp2, hp2, l2, h2_d);
+
+            let l3 = lookup_u16x16_bytes(
+                db,
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(96).1) },
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(112).1) },
+            );
+            let h3_d = lookup_u16x16_bytes(
+                db,
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(224).1) },
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(240).1) },
+            );
+            let (ne3, hb3) = viterbi_acs_16_opt(lp3, hp3, l3, h3_d);
+
+            e0 = ne0;
+            e1 = ne1;
+            e2 = ne2;
+            e3 = ne3;
+
+            let off = hidx * 64;
+            store_u8x16_at(history, off, hb0);
+            store_u8x16_at(history, off + 16, hb1);
+            store_u8x16_at(history, off + 32, hb2);
+            store_u8x16_at(history, off + 48, hb3);
+
+            hidx += 1;
+            if hidx == cap {
+                hidx = 0;
+            }
+            t += 1;
+        }
+    } else {
+        let mut t: usize = 0;
+        while t < steps {
+            let db = build_soft_r3_bytes(soft[t * 3], soft[t * 3 + 1], soft[t * 3 + 2]);
+            let (lp0, lp1) = e0.interleave(e0);
+            let (lp2, lp3) = e1.interleave(e1);
+            let (hp0, hp1) = e2.interleave(e2);
+            let (hp2, hp3) = e3.interleave(e3);
+
+            let l0 = lookup_u16x16_bytes(
+                db,
+                unsafe { u8x16::from_slice_unchecked(sym_b) },
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(16).1) },
+            );
+            let h0_d = lookup_u16x16_bytes(
+                db,
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(128).1) },
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(144).1) },
+            );
+            let (ne0, hb0) = viterbi_acs_16_opt(lp0, hp0, l0, h0_d);
+
+            let l1 = lookup_u16x16_bytes(
+                db,
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(32).1) },
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(48).1) },
+            );
+            let h1_d = lookup_u16x16_bytes(
+                db,
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(160).1) },
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(176).1) },
+            );
+            let (ne1, hb1) = viterbi_acs_16_opt(lp1, hp1, l1, h1_d);
+
+            let l2 = lookup_u16x16_bytes(
+                db,
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(64).1) },
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(80).1) },
+            );
+            let h2_d = lookup_u16x16_bytes(
+                db,
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(192).1) },
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(208).1) },
+            );
+            let (ne2, hb2) = viterbi_acs_16_opt(lp2, hp2, l2, h2_d);
+
+            let l3 = lookup_u16x16_bytes(
+                db,
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(96).1) },
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(112).1) },
+            );
+            let h3_d = lookup_u16x16_bytes(
+                db,
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(224).1) },
+                unsafe { u8x16::from_slice_unchecked(sym_b.split_at(240).1) },
+            );
+            let (ne3, hb3) = viterbi_acs_16_opt(lp3, hp3, l3, h3_d);
+
+            e0 = ne0;
+            e1 = ne1;
+            e2 = ne2;
+            e3 = ne3;
+
+            let off = hidx * 64;
+            store_u8x16_at(history, off, hb0);
+            store_u8x16_at(history, off + 16, hb1);
+            store_u8x16_at(history, off + 32, hb2);
+            store_u8x16_at(history, off + 48, hb3);
+
+            hidx += 1;
+            if hidx == cap {
+                hidx = 0;
+            }
+            t += 1;
+        }
+    }
+
+    store_u16x16_at(errors, 0, e0);
+    store_u16x16_at(errors, 16, e1);
+    store_u16x16_at(errors, 32, e2);
+    store_u16x16_at(errors, 48, e3);
+}
+
+/// Register-resident AVX2 K=7 (`highbit = 64`) hard-decision Viterbi inner-block kernel.
+pub fn viterbi_inner_k7_hard_opt(
+    hard_syms: &[u8],
+    sym_u8: &[u8],
+    errors: &mut [u16],
+    history: &mut [u8],
+    rate: usize,
+    hist_index: usize,
+    cap: usize,
+    steps: usize,
+)
+    requires {
+        ((rate ≡ 2) ⊎ (rate ≡ 3))
+        × (0 < cap)
+        × (hist_index < cap)
+        × (steps ≤ 1000000)
+        × (cap ≤ 4096)
+        × (steps ≤ length hard_syms.now)
+        × (128 ≤ length sym_u8.now)
+        × (64 ≤ length errors.old)
+        × (cap * 64 ≤ length history.old)
+    }
+    ensures {
+        (length errors.new ≡ length errors.old)
+        × (length history.new ≡ length history.old)
+    }
+{
+    let mut e0 = unsafe { u16x16::from_slice_unchecked(errors) };
+    let mut e1 = unsafe { u16x16::from_slice_unchecked(errors.split_at(16).1) };
+    let mut e2 = unsafe { u16x16::from_slice_unchecked(errors.split_at(32).1) };
+    let mut e3 = unsafe { u16x16::from_slice_unchecked(errors.split_at(48).1) };
+
+    let ls0 = unsafe { u8x16::from_slice_unchecked(sym_u8) };
+    let ls1 = unsafe { u8x16::from_slice_unchecked(sym_u8.split_at(16).1) };
+    let ls2 = unsafe { u8x16::from_slice_unchecked(sym_u8.split_at(32).1) };
+    let ls3 = unsafe { u8x16::from_slice_unchecked(sym_u8.split_at(48).1) };
+    let hs0 = unsafe { u8x16::from_slice_unchecked(sym_u8.split_at(64).1) };
+    let hs1 = unsafe { u8x16::from_slice_unchecked(sym_u8.split_at(80).1) };
+    let hs2 = unsafe { u8x16::from_slice_unchecked(sym_u8.split_at(96).1) };
+    let hs3 = unsafe { u8x16::from_slice_unchecked(sym_u8.split_at(112).1) };
+
+    let mut hidx: usize = hist_index;
+    let mut t: usize = 0;
+    while t < steps {
+        let sym = hard_syms[t];
+        let dist_lo = if rate == 2 {
+            build_hard_r2_table(sym)
+        } else {
+            build_hard_r3_table(sym)
+        };
+        let (lp0, lp1) = e0.interleave(e0);
+        let (lp2, lp3) = e1.interleave(e1);
+        let (hp0, hp1) = e2.interleave(e2);
+        let (hp2, hp3) = e3.interleave(e3);
+
+        let (ne0, hb0) = viterbi_acs_16_opt(lp0, hp0, dist_lo.swizzle_dyn(ls0).cast::<u16>(), dist_lo.swizzle_dyn(hs0).cast::<u16>());
+        let (ne1, hb1) = viterbi_acs_16_opt(lp1, hp1, dist_lo.swizzle_dyn(ls1).cast::<u16>(), dist_lo.swizzle_dyn(hs1).cast::<u16>());
+        let (ne2, hb2) = viterbi_acs_16_opt(lp2, hp2, dist_lo.swizzle_dyn(ls2).cast::<u16>(), dist_lo.swizzle_dyn(hs2).cast::<u16>());
+        let (ne3, hb3) = viterbi_acs_16_opt(lp3, hp3, dist_lo.swizzle_dyn(ls3).cast::<u16>(), dist_lo.swizzle_dyn(hs3).cast::<u16>());
+
+        e0 = ne0;
+        e1 = ne1;
+        e2 = ne2;
+        e3 = ne3;
+
+        let off = hidx * 64;
+        unsafe { hb0.copy_to_slice_unchecked(history.split_at_mut(off).1) };
+        unsafe { hb1.copy_to_slice_unchecked(history.split_at_mut(off + 16).1) };
+        unsafe { hb2.copy_to_slice_unchecked(history.split_at_mut(off + 32).1) };
+        unsafe { hb3.copy_to_slice_unchecked(history.split_at_mut(off + 48).1) };
+
+        hidx += 1;
+        if hidx == cap {
+            hidx = 0;
+        }
+        t += 1;
+    }
+
+    store_u16x16_at(errors, 0, e0);
+    store_u16x16_at(errors, 16, e1);
+    store_u16x16_at(errors, 32, e2);
+    store_u16x16_at(errors, 48, e3);
+}
+
+/// 32-state-per-iteration AVX2 soft-decision Viterbi inner-block kernel for K=9 (`highbit = 256`).
+/// Uses `u16x16::interleave` (2 butterflies per loop step) and 2-`vpshufb` 16-lane lookup.
+pub fn viterbi_inner_k9_soft_r2_opt(
+    soft: &[u8],
+    sym_b: &[u8],
+    errors_a: &mut [u16],
+    errors_b: &mut [u16],
+    history: &mut [u8],
+    hist_index: usize,
+    cap: usize,
+    steps: usize,
+    read_is_a_in: u8,
+) -> u8
+    requires {
+        (0 < cap)
+        × (hist_index < cap)
+        × (steps ≤ 1000000)
+        × (cap ≤ 4096)
+        × (steps * 2 ≤ length soft.now)
+        × (1024 ≤ length sym_b.now)
+        × (256 ≤ length errors_a.old)
+        × (256 ≤ length errors_b.old)
+        × (cap * 256 ≤ length history.old)
+    }
+    ensures {
+        (length errors_a.new ≡ length errors_a.old)
+        × (length errors_b.new ≡ length errors_b.old)
+        × (length history.new ≡ length history.old)
+        × ((result ≡ 0) ⊎ (result ≡ 1))
+    }
+{
+    let mut read_is_a: u8 = if read_is_a_in != 0 { 1 } else { 0 };
+    let mut hidx: usize = hist_index;
+    let mut t: usize = 0;
+    while t < steps {
+        let db = build_soft_r2_bytes(soft[t * 2], soft[t * 2 + 1]);
+        let hist_off = hidx * 256;
+        let hist_row = history.split_at_mut(hist_off).1;
+        if read_is_a != 0 {
+            let mut s: usize = 0;
+            while s < 256 {
+                let base = s / 2;
+                let p_lo = unsafe { u16x16::from_slice_unchecked(errors_a.split_at(base).1) };
+                let p_hi = unsafe { u16x16::from_slice_unchecked(errors_a.split_at(128 + base).1) };
+                let (lp0, lp1) = p_lo.interleave(p_lo);
+                let (hp0, hp1) = p_hi.interleave(p_hi);
+
+                let sb = s * 2;
+                let l0 = lookup_u16x16_bytes(
+                    db,
+                    unsafe { u8x16::from_slice_unchecked(sym_b.split_at(sb).1) },
+                    unsafe { u8x16::from_slice_unchecked(sym_b.split_at(sb + 16).1) },
+                );
+                let h0 = lookup_u16x16_bytes(
+                    db,
+                    unsafe { u8x16::from_slice_unchecked(sym_b.split_at(512 + sb).1) },
+                    unsafe { u8x16::from_slice_unchecked(sym_b.split_at(528 + sb).1) },
+                );
+                let (b0, hb0) = viterbi_acs_16_opt(lp0, hp0, l0, h0);
+
+                let l1 = lookup_u16x16_bytes(
+                    db,
+                    unsafe { u8x16::from_slice_unchecked(sym_b.split_at(sb + 32).1) },
+                    unsafe { u8x16::from_slice_unchecked(sym_b.split_at(sb + 48).1) },
+                );
+                let h1 = lookup_u16x16_bytes(
+                    db,
+                    unsafe { u8x16::from_slice_unchecked(sym_b.split_at(544 + sb).1) },
+                    unsafe { u8x16::from_slice_unchecked(sym_b.split_at(560 + sb).1) },
+                );
+                let (b1, hb1) = viterbi_acs_16_opt(lp1, hp1, l1, h1);
+
+                unsafe { b0.copy_to_slice_unchecked(errors_b.split_at_mut(s).1) };
+                unsafe { b1.copy_to_slice_unchecked(errors_b.split_at_mut(s + 16).1) };
+                unsafe { hb0.copy_to_slice_unchecked(hist_row.split_at_mut(s).1) };
+                unsafe { hb1.copy_to_slice_unchecked(hist_row.split_at_mut(s + 16).1) };
+                s += 32;
+            }
+            read_is_a = 0;
+        } else {
+            let mut s: usize = 0;
+            while s < 256 {
+                let base = s / 2;
+                let p_lo = unsafe { u16x16::from_slice_unchecked(errors_b.split_at(base).1) };
+                let p_hi = unsafe { u16x16::from_slice_unchecked(errors_b.split_at(128 + base).1) };
+                let (lp0, lp1) = p_lo.interleave(p_lo);
+                let (hp0, hp1) = p_hi.interleave(p_hi);
+
+                let sb = s * 2;
+                let l0 = lookup_u16x16_bytes(
+                    db,
+                    unsafe { u8x16::from_slice_unchecked(sym_b.split_at(sb).1) },
+                    unsafe { u8x16::from_slice_unchecked(sym_b.split_at(sb + 16).1) },
+                );
+                let h0 = lookup_u16x16_bytes(
+                    db,
+                    unsafe { u8x16::from_slice_unchecked(sym_b.split_at(512 + sb).1) },
+                    unsafe { u8x16::from_slice_unchecked(sym_b.split_at(528 + sb).1) },
+                );
+                let (b0, hb0) = viterbi_acs_16_opt(lp0, hp0, l0, h0);
+
+                let l1 = lookup_u16x16_bytes(
+                    db,
+                    unsafe { u8x16::from_slice_unchecked(sym_b.split_at(sb + 32).1) },
+                    unsafe { u8x16::from_slice_unchecked(sym_b.split_at(sb + 48).1) },
+                );
+                let h1 = lookup_u16x16_bytes(
+                    db,
+                    unsafe { u8x16::from_slice_unchecked(sym_b.split_at(544 + sb).1) },
+                    unsafe { u8x16::from_slice_unchecked(sym_b.split_at(560 + sb).1) },
+                );
+                let (b1, hb1) = viterbi_acs_16_opt(lp1, hp1, l1, h1);
+
+                unsafe { b0.copy_to_slice_unchecked(errors_a.split_at_mut(s).1) };
+                unsafe { b1.copy_to_slice_unchecked(errors_a.split_at_mut(s + 16).1) };
+                unsafe { hb0.copy_to_slice_unchecked(hist_row.split_at_mut(s).1) };
+                unsafe { hb1.copy_to_slice_unchecked(hist_row.split_at_mut(s + 16).1) };
+                s += 32;
+            }
+            read_is_a = 1;
+        }
+        hidx += 1;
+        if hidx == cap {
+            hidx = 0;
+        }
+        t += 1;
+    }
+    read_is_a
+}
+
+/// AVX2 `u16x16` path-metric search + renormalization: finds the smallest index achieving
+/// the minimum error across `distances[0..n]` and optionally subtracts that minimum from all lanes.
+pub fn viterbi_search_and_renorm_opt(
+    distances: &mut [u16],
+    n: usize,
+    do_renorm: u8,
+) -> usize
+    requires {
+        (0 < n)
+        × (n % 16 ≡ 0)
+        × (n ≤ length distances.old)
+    }
+    ensures {
+        (length distances.new ≡ length distances.old)
+        × (result < n)
+    }
+{
+    let mut min_vec = u16x16::splat(u16::MAX);
+    let mut i: usize = 0;
+    while i < n {
+        let v = unsafe { u16x16::from_slice_unchecked(distances.split_at(i).1) };
+        min_vec = min_vec.simd_min(v);
+        i += 16;
+    }
+    let min_val = min_vec.reduce_min();
+    let min_splat = u16x16::splat(min_val);
+
+    let mut bestpath: usize = 0;
+    let mut found: u8 = 0;
+    let mut j: usize = 0;
+    while j < n {
+        let v = unsafe { u16x16::from_slice_unchecked(distances.split_at(j).1) };
+        if found == 0 {
+            let eq = v.simd_eq(min_splat);
+            if let Some(lane) = eq.first_set() {
+                bestpath = j + lane;
+                found = 1;
+            }
+        }
+        if do_renorm != 0 {
+            let r = renormalize_16_opt(v, min_splat);
+            unsafe { r.copy_to_slice_unchecked(distances.split_at_mut(j).1) };
+        }
+        j += 16;
+    }
+    bestpath
+}
+
+/// Proved `u8x16` `vpshufb` simultaneous Reed-Solomon GF(2^8) syndrome evaluation.
+/// Reads `received[0..block_len]` ONCE and accumulates all `min_dist` syndromes (`16` or `32`) in parallel.
+/// Returns `1` if all syndromes are zero, `0` otherwise.
+pub fn rs_syndromes_opt(
+    received: &[u8],
+    gf_mul_lo: &[u8],
+    gf_mul_hi: &[u8],
+    root_pow_t: &[u8],
+    syndromes: &mut [u8],
+    block_len: usize,
+    min_dist: usize,
+) -> u8
+    requires {
+        ((min_dist ≡ 16) ⊎ (min_dist ≡ 32))
+        × (block_len ≤ 255)
+        × (block_len ≤ length received.now)
+        × (4096 ≤ length gf_mul_lo.now)
+        × (4096 ≤ length gf_mul_hi.now)
+        × (block_len * min_dist ≤ length root_pow_t.now)
+        × (min_dist ≤ length syndromes.old)
+    }
+    ensures {
+        (length syndromes.new ≡ length syndromes.old)
+        × ((result ≡ 0) ⊎ (result ≡ 1))
+    }
+{
+    let mask0f = u8x16::splat(0x0f);
+    let sh4 = u8x16::splat(4);
+
+    if min_dist == 32 {
+        let mut acc0 = u8x16::splat(0);
+        let mut acc1 = u8x16::splat(0);
+        let mut i: usize = 0;
+        while i < block_len {
+            let r = received[i] as usize;
+            let off = r * 16;
+            let tbl_lo = unsafe { u8x16::from_slice_unchecked(gf_mul_lo.split_at(off).1) };
+            let tbl_hi = unsafe { u8x16::from_slice_unchecked(gf_mul_hi.split_at(off).1) };
+            let row_off = i * 32;
+            let p0 = unsafe { u8x16::from_slice_unchecked(root_pow_t.split_at(row_off).1) };
+            let p1 = unsafe { u8x16::from_slice_unchecked(root_pow_t.split_at(row_off + 16).1) };
+            acc0 = acc0 ^ tbl_lo.swizzle_dyn(p0 & mask0f) ^ tbl_hi.swizzle_dyn((p0 >> sh4) & mask0f);
+            acc1 = acc1 ^ tbl_lo.swizzle_dyn(p1 & mask0f) ^ tbl_hi.swizzle_dyn((p1 >> sh4) & mask0f);
+            i += 1;
+        }
+        unsafe { acc0.copy_to_slice_unchecked(syndromes) };
+        unsafe { acc1.copy_to_slice_unchecked(syndromes.split_at_mut(16).1) };
+        if (acc0 | acc1).reduce_or() == 0 { 1 } else { 0 }
+    } else {
+        let mut acc0 = u8x16::splat(0);
+        let mut i: usize = 0;
+        while i < block_len {
+            let r = received[i] as usize;
+            let off = r * 16;
+            let tbl_lo = unsafe { u8x16::from_slice_unchecked(gf_mul_lo.split_at(off).1) };
+            let tbl_hi = unsafe { u8x16::from_slice_unchecked(gf_mul_hi.split_at(off).1) };
+            let p0 = unsafe { u8x16::from_slice_unchecked(root_pow_t.split_at(i * 16).1) };
+            acc0 = acc0 ^ tbl_lo.swizzle_dyn(p0 & mask0f) ^ tbl_hi.swizzle_dyn((p0 >> sh4) & mask0f);
+            i += 1;
+        }
+        unsafe { acc0.copy_to_slice_unchecked(syndromes) };
+        if acc0.reduce_or() == 0 { 1 } else { 0 }
+    }
+}
+
+/// Proved `u8x16` `vpshufb` batch Chien root search over all 256 GF(2^8) elements (16 chunks of 16).
+pub fn rs_chien_search_opt(
+    locator: &[u8],
+    order: usize,
+    gf_mul_lo: &[u8],
+    gf_mul_hi: &[u8],
+    elem_pow_t: &[u8],
+    roots_out: &mut [u8],
+    num_skip: usize,
+) -> usize
+    requires {
+        (order ≤ 255)
+        × (order < length locator.now)
+        × (4096 ≤ length gf_mul_lo.now)
+        × (4096 ≤ length gf_mul_hi.now)
+        × ((order + 1) * 256 ≤ length elem_pow_t.now)
+        × (num_skip + order ≤ length roots_out.old)
+    }
+    ensures {
+        (length roots_out.new ≡ length roots_out.old)
+        × (num_skip ≤ result)
+        × (result ≤ num_skip + 256)
+    }
+{
+    let mut c: usize = 0;
+    while c < order {
+        roots_out[num_skip + c] = 0;
+        c += 1;
+    }
+
+    let mask0f = u8x16::splat(0x0f);
+    let sh4 = u8x16::splat(4);
+    let zero16 = u8x16::splat(0);
+    let l0 = u8x16::splat(locator[0]);
+    let mut root: usize = num_skip;
+
+    let mut blk: usize = 0;
+    while blk < 256 {
+        let mut acc = l0;
+        let mut j: usize = 1;
+        while j <= order {
+            let cj = locator[j] as usize;
+            if cj != 0 {
+                let off = cj * 16;
+                let tbl_lo = unsafe { u8x16::from_slice_unchecked(gf_mul_lo.split_at(off).1) };
+                let tbl_hi = unsafe { u8x16::from_slice_unchecked(gf_mul_hi.split_at(off).1) };
+                let xj = unsafe { u8x16::from_slice_unchecked(elem_pow_t.split_at(j * 256 + blk).1) };
+                acc = acc ^ tbl_lo.swizzle_dyn(xj & mask0f) ^ tbl_hi.swizzle_dyn((xj >> sh4) & mask0f);
+            }
+            j += 1;
+        }
+        let zmask = acc.simd_eq(zero16).to_bitmask();
+        if zmask != 0 {
+            let mut lane: usize = 0;
+            while lane < 16 {
+                if ((zmask >> lane) & 1) != 0 {
+                    if root < roots_out.len() {
+                        roots_out[root] = (blk + lane) as u8;
+                    }
+                    root += 1;
+                }
+                lane += 1;
+            }
+        }
+        blk += 16;
+    }
+    root
+}
+
+/// Proved AVX2 `u8x32` / `u8x16` LFSR systematic Reed-Solomon encoder using precomputed
+/// `gen_mul_table[fb * min_dist + k] = gf_mul(fb, gen[k])`.
+pub fn rs_encode_lfsr_opt(
+    msg: &[u8],
+    gen_mul: &[u8],
+    min_dist: usize,
+    encoded: &mut [u8],
+)
+    requires {
+        ((min_dist ≡ 16) ⊎ (min_dist ≡ 32))
+        × (length msg.now ≤ 255)
+        × (256 * min_dist ≤ length gen_mul.now)
+        × (length msg.now + min_dist ≤ length encoded.old)
+    }
+    ensures { length encoded.new ≡ length encoded.old }
+{
+    let n = msg.len();
+    if min_dist == 32 {
+        let zero = u8x32::splat(0);
+        let mut parity = zero;
+        let mut i: usize = 0;
+        while i < n {
+            let m = msg[i];
+            encoded[i] = m;
+            let top = parity.to_array()[31];
+            let fb_u8: u8 = m ^ top;
+            let fb = fb_u8 as usize;
+            let shifted = parity.shuffle(zero, [
+                32, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+                15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
+            ]);
+            let g = unsafe { u8x32::from_slice_unchecked(gen_mul.split_at(fb * 32).1) };
+            parity = shifted ^ g;
+            i += 1;
+        }
+        let rev_p = parity.reverse();
+        unsafe { rev_p.copy_to_slice_unchecked(encoded.split_at_mut(n).1) };
+    } else {
+        let zero = u8x16::splat(0);
+        let mut parity = zero;
+        let mut i: usize = 0;
+        while i < n {
+            let m = msg[i];
+            encoded[i] = m;
+            let top = parity.to_array()[15];
+            let fb_u8: u8 = m ^ top;
+            let fb = fb_u8 as usize;
+            let shifted = parity.shuffle(zero, [
+                16, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+            ]);
+            let g = unsafe { u8x16::from_slice_unchecked(gen_mul.split_at(fb * 16).1) };
+            parity = shifted ^ g;
+            i += 1;
+        }
+        let rev_p = parity.reverse();
+        unsafe { rev_p.copy_to_slice_unchecked(encoded.split_at_mut(n).1) };
+    }
+}
+
+/// Proved byte-at-a-time convolutional encoder (`rate = 2` or `3`) using precomputed
+/// bit-reversed `rev_table` to eliminate per-bit reader/writer loops.
+pub fn conv_encode_bits_opt(
+    msg: &[u8],
+    rev_table: &[u8],
+    rate: usize,
+    order: usize,
+    encoded: &mut [u8],
+) -> usize
+    requires {
+        ((rate ≡ 2) ⊎ (rate ≡ 3))
+        × (2 ≤ order)
+        × (order ≤ 12)
+        × (length msg.now ≤ 65536)
+        × (2 ^ order ≤ length rev_table.now)
+        × ((rate * (8 * length msg.now + order + 1) + 7) / 8 ≤ length encoded.old)
+    }
+    ensures {
+        (length encoded.new ≡ length encoded.old)
+        × (result ≡ rate * (8 * length msg.now + order + 1))
+    }
+{
+    let shiftmask: usize = (1usize << order) - 1;
+    let mut sr: usize = 0;
+    let mut out_idx: usize = 0;
+
+    if rate == 2 {
+        let mut i: usize = 0;
+        while i < msg.len() {
+            let b = msg[i] as usize;
+            let mut acc: u32 = 0;
+            sr = ((sr << 1) | ((b >> 7) & 1)) & shiftmask;
+            acc = (acc << 2) | (rev_table[sr] as u32);
+            sr = ((sr << 1) | ((b >> 6) & 1)) & shiftmask;
+            acc = (acc << 2) | (rev_table[sr] as u32);
+            sr = ((sr << 1) | ((b >> 5) & 1)) & shiftmask;
+            acc = (acc << 2) | (rev_table[sr] as u32);
+            sr = ((sr << 1) | ((b >> 4) & 1)) & shiftmask;
+            acc = (acc << 2) | (rev_table[sr] as u32);
+            sr = ((sr << 1) | ((b >> 3) & 1)) & shiftmask;
+            acc = (acc << 2) | (rev_table[sr] as u32);
+            sr = ((sr << 1) | ((b >> 2) & 1)) & shiftmask;
+            acc = (acc << 2) | (rev_table[sr] as u32);
+            sr = ((sr << 1) | ((b >> 1) & 1)) & shiftmask;
+            acc = (acc << 2) | (rev_table[sr] as u32);
+            sr = ((sr << 1) | (b & 1)) & shiftmask;
+            acc = (acc << 2) | (rev_table[sr] as u32);
+
+            encoded[out_idx] = ((acc >> 8) & 0xff) as u8;
+            encoded[out_idx + 1] = (acc & 0xff) as u8;
+            out_idx += 2;
+            i += 1;
+        }
+    } else {
+        let mut i: usize = 0;
+        while i < msg.len() {
+            let b = msg[i] as usize;
+            let mut acc: u32 = 0;
+            sr = ((sr << 1) | ((b >> 7) & 1)) & shiftmask;
+            acc = (acc << 3) | (rev_table[sr] as u32);
+            sr = ((sr << 1) | ((b >> 6) & 1)) & shiftmask;
+            acc = (acc << 3) | (rev_table[sr] as u32);
+            sr = ((sr << 1) | ((b >> 5) & 1)) & shiftmask;
+            acc = (acc << 3) | (rev_table[sr] as u32);
+            sr = ((sr << 1) | ((b >> 4) & 1)) & shiftmask;
+            acc = (acc << 3) | (rev_table[sr] as u32);
+            sr = ((sr << 1) | ((b >> 3) & 1)) & shiftmask;
+            acc = (acc << 3) | (rev_table[sr] as u32);
+            sr = ((sr << 1) | ((b >> 2) & 1)) & shiftmask;
+            acc = (acc << 3) | (rev_table[sr] as u32);
+            sr = ((sr << 1) | ((b >> 1) & 1)) & shiftmask;
+            acc = (acc << 3) | (rev_table[sr] as u32);
+            sr = ((sr << 1) | (b & 1)) & shiftmask;
+            acc = (acc << 3) | (rev_table[sr] as u32);
+
+            encoded[out_idx] = ((acc >> 16) & 0xff) as u8;
+            encoded[out_idx + 1] = ((acc >> 8) & 0xff) as u8;
+            encoded[out_idx + 2] = (acc & 0xff) as u8;
+            out_idx += 3;
+            i += 1;
+        }
+    }
+
+    // Tail bits (`order + 1` zero inputs) matching BitWriter::write + flush_byte exactly.
+    let mut cur_byte: u8 = 0;
+    let mut cur_len: usize = 0;
+    let mut tail: usize = 0;
+    while tail < order + 1 {
+        sr = (sr << 1) & shiftmask;
+        let out = rev_table[sr];
+        let mut r: usize = 0;
+        while r < rate {
+            let bit = (out >> (rate - 1 - r)) & 1;
+            cur_byte = cur_byte | bit;
+            cur_len += 1;
+            if cur_len == 8 {
+                encoded[out_idx] = cur_byte;
+                out_idx += 1;
+                cur_len = 0;
+                cur_byte = 0;
+            } else {
+                cur_byte = cur_byte << 1;
+            }
+            r += 1;
+        }
+        tail += 1;
+    }
+    if cur_len != 0 {
+        encoded[out_idx] = cur_byte << (8 - cur_len);
+    }
+
+    rate * (8 * msg.len() + order + 1)
+}
+
+#[test]
+fn test_libcorrect_opt()
+    panics_only_if { ⊤ }
+{
+    let low_past = u16x16::from_array([
+        10, 10, 20, 20, 30, 30, 40, 40, 50, 50, 60, 60, 70, 70, 80, 80,
+    ]);
+    let high_past = u16x16::from_array([
+        5, 5, 30, 30, 10, 10, 40, 40, 100, 100, 20, 20, 70, 70, 90, 90,
+    ]);
+    let low_d = u16x16::from_array([
+        10, 20, 30, 40, 5, 15, 25, 35, 1, 2, 3, 4, 5, 6, 7, 8,
+    ]);
+    let high_d = u16x16::from_array([
+        40, 30, 20, 10, 10, 5, 25, 15, 1, 2, 3, 4, 5, 6, 7, 8,
+    ]);
+    let (best, hist) = viterbi_acs_16_opt(low_past, high_past, low_d, high_d);
+    let b = best.to_array();
+    let h = hist.to_array();
+    // lane 0: low=20, high=45 => 20, 0
+    assert_eq!(b[0], 20);
+    assert_eq!(h[0], 0);
+    // lane 2: low=50, high=50 => 50, 0 (tie -> low wins!)
+    assert_eq!(b[2], 50);
+    assert_eq!(h[2], 0);
+    // lane 3: low=60, high=40 => 40, 1 (high wins!)
+    assert_eq!(b[3], 40);
+    assert_eq!(h[3], 1);
+
+    let mut d16: [u16; 16] = [50, 40, 30, 20, 20, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160];
+    let best_idx = viterbi_search_and_renorm_opt(&mut d16, 16, 1);
+    assert_eq!(best_idx, 3);
+    assert_eq!(d16[0], 30);
+    assert_eq!(d16[3], 0);
+    assert_eq!(d16[4], 0);
+}

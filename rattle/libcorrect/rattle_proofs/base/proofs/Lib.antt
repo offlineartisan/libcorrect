@@ -1,0 +1,50 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod LibCorrectTheorems
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use inl, inr, ◌≡◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.libcorrect_base.crate.needs use
+    renormalize_u16_base-loop-i-preserved-goal,
+    viterbi_acs_step_base-loop-s-preserved-goal
+from native.List use elements, get_elem?-eq-get_or, get_or, length-set
+
+pub ruleset default_tactic = (with_elements, auto, elements, length-set, get_elem?-eq-get_or)
+
+pub viterbi_acs_step_base-loop-s-preserved {𝓁} : viterbi_acs_step_base-loop-s-preserved-goal {𝓁}
+viterbi_acs_step_base-loop-s-preserved known =
+  (omega,
+   elim known.if-low_err-high_err.branch [
+     inl way ↦ grind (way, length-set)
+   | inr way ↦ grind (way, length-set)
+   ],
+   elim known.if-low_err-high_err.branch [
+     inl way ↦ grind (way, length-set)
+   | inr way ↦ grind (way, length-set)
+   ],
+   λ k hlt.
+     let cases : (k < known.loop-s.s) ⊎ (k ≡ known.loop-s.s) = omega in
+     elim cases [
+       inl prev ↦ elim known.if-low_err-high_err.branch [
+         inl way ↦ grind (way, elements, known.loop-s.invariant.3 k prev)
+       | inr way ↦ grind (way, elements, known.loop-s.invariant.3 k prev)
+       ]
+     | inr eq ↦ elim known.if-low_err-high_err.branch [
+         inl way ↦ grind (way, elements, get_elem?-eq-get_or)
+       | inr way ↦ grind (way, elements, get_elem?-eq-get_or)
+       ]
+     ])
+
+pub renormalize_u16_base-loop-i-preserved {𝓁} : renormalize_u16_base-loop-i-preserved-goal {𝓁}
+renormalize_u16_base-loop-i-preserved known =
+  (omega,
+   grind (length-set),
+   λ k hlt.
+     let cases : (k < known.loop-i.i) ⊎ (k ≡ known.loop-i.i) = omega in
+     elim cases [
+       inl prev ↦ grind (elements, known.loop-i.invariant.2 k prev)
+     | inr eq ↦ grind (elements, get_elem?-eq-get_or, known.loop-i.invariant.3 known.loop-i.i omega omega)
+     ],
+   λ k hge hlt.
+     grind (elements, known.loop-i.invariant.3 k omega hlt))

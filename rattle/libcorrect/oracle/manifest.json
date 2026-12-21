@@ -1,0 +1,30 @@
+{
+  "slug": "libcorrect",
+  "upstream_repo": "https://github.com/quiet/libcorrect",
+  "upstream_commit": "ee82e6673a806dfdf0a969b975ab36596ecc5401",
+  "license": "BSD-3-Clause",
+  "regime": "A",
+  "contract": "Exact bit-for-bit u8 parity (0 differing bytes, exact return lengths and -1 uncorrectable status) for Convolutional (encode, hard Viterbi decode, linear soft Viterbi decode) and Reed-Solomon GF(2^8) (encode, decode, decode_with_erasures, shortened blocks).",
+  "compiler": "gcc (GCC) 16.2.1 20260810",
+  "flags": "-O2 -fno-fast-math -Wall -Wextra",
+  "upstream_tests": {
+    "reed_solomon_test_runner": "32/32 passed",
+    "convolutional_test_runner": "24/24 BER targets passed"
+  },
+  "cases": {
+    "convolutional": [
+      {"tag": "conv_r12_k7", "inv_rate": 2, "order": 7, "poly": [113, 87], "msg_len": 256, "enc_bits": 4112, "enc_bytes": 514},
+      {"tag": "conv_r12_k7_z", "inv_rate": 2, "order": 7, "poly": [113, 87], "msg_len": 64, "enc_bits": 1040, "enc_bytes": 130},
+      {"tag": "conv_r13_k7", "inv_rate": 3, "order": 7, "poly": [95, 107, 81], "msg_len": 256, "enc_bits": 6168, "enc_bytes": 771},
+      {"tag": "conv_r12_k9", "inv_rate": 2, "order": 9, "poly": [503, 357], "msg_len": 128, "enc_bits": 2068, "enc_bytes": 259}
+    ],
+    "reed_solomon": [
+      {"tag": "rs_255_223_std", "poly": 285, "fcr": 1, "gap": 1, "nroots": 32, "msg_len": 223, "enc_len": 255, "uncorr_ret": -1},
+      {"tag": "rs_short_111", "poly": 285, "fcr": 1, "gap": 1, "nroots": 32, "msg_len": 111, "enc_len": 143},
+      {"tag": "rs_255_223_ccsds", "poly": 391, "fcr": 112, "gap": 11, "nroots": 32, "msg_len": 223, "enc_len": 255},
+      {"tag": "rs_255_239_std", "poly": 285, "fcr": 1, "gap": 1, "nroots": 16, "msg_len": 239, "enc_len": 255, "uncorr_ret": -1},
+      {"tag": "rs_255_223_zero", "poly": 285, "fcr": 1, "gap": 1, "nroots": 32, "msg_len": 223, "enc_len": 255}
+    ]
+  },
+  "fixture_count": 60
+}

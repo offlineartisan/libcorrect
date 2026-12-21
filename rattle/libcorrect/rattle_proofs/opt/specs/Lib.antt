@@ -1,0 +1,27 @@
+-- Formal specifications for optimized AVX2 SIMD `libcorrect` Regime A kernels.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌
+from RattleGenerated.Prelude use Bool, cond, leb, min
+from native.List use get_or
+from std.List use List
+
+abbrev pub U16_MOD : ℕ
+U16_MOD = 65536
+
+abbrev pub wrap_add_u16 : ℕ → ℕ → ℕ
+wrap_add_u16 a b = (a + b) % U16_MOD
+
+abbrev pub wrap_sub_u16 : ℕ → ℕ → ℕ
+wrap_sub_u16 a b = (a + U16_MOD - b) % U16_MOD
+
+abbrev pub acs_err : ℕ → ℕ → ℕ
+acs_err low_err high_err = min low_err high_err
+
+abbrev pub acs_hist : ℕ → ℕ → ℕ
+acs_hist low_err high_err = cond (leb low_err high_err) 0 1
+
+abbrev pub lane_u16 : List ℕ → ℕ → ℕ
+lane_u16 v l = get_or v l 0
+
+abbrev pub lane_u8 : List ℕ → ℕ → ℕ
+lane_u8 v l = get_or v l 0

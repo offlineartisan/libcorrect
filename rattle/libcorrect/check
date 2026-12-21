@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+APP="$ROOT/dsp_flow/libcorrect/gedk_app"
+PROTO="$ROOT/prototypes"
+
+echo "=== [1/6] Zero-axiom check (prototypes/libcorrect/) ==="
+if grep -rnE '\b(axiom|postulate|sorry|admit|unproved)\b|proved\s*=\s*False' "$PROTO/libcorrect/"; then
+    echo "FAIL: forbidden proof keyword found" >&2
+    exit 1
+fi
+echo "OK: 0 axioms / 0 unproved"
+
+echo "=== [2/6] Bazel proofs & unit tests (--nocache_test_results) ==="
+(cd "$PROTO" && bazel test //libcorrect/... --nocache_test_results && bazel build //libcorrect:libcorrect_bridge //libcorrect:liblibcorrect_rattle.so)
+
+echo "=== [3/6] cargo fmt --check ==="
+(cd "$APP" && cargo fmt --check)
+
+echo "=== [4/6] Default zero-Rattle offline pure-Rust tests ==="
+(cd "$APP" && cargo test --offline --release)
+
+echo "=== [5/6] Rattle-enabled parity across all LIBCORRECT_RATTLE modes ==="
+for mode in rust base all opt; do
+    echo "  -> LIBCORRECT_RATTLE=$mode"
+    (cd "$APP" && LIBCORRECT_RATTLE="$mode" cargo test --offline --release --features rattle)
+done
+
+echo "=== [6/6] Snapshot intact check ==="
+test -f "$APP/orig_snapshot/dsp.rs"
+
+echo "=== ALL LIBCORRECT CHECKS PASSED ==="

@@ -1,0 +1,568 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge for proved `quiet/libcorrect` Regime A kernels (`base` and `opt`).
+
+ghost { from native.List use get_or };
+
+// ---------------------------------------------------------------------------
+// Baseline proved C exports (`libcorrect_base`)
+// ---------------------------------------------------------------------------
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libcorrect_rattle_viterbi_acs_step_base(
+    read_errors: &[u16],
+    write_errors: &mut [u16],
+    history: &mut [u8],
+    low_sym: &[u8],
+    high_sym: &[u8],
+    distances: &[u16],
+    highbit: usize,
+)
+    requires {
+        (highbit % 2 ≡ 0)
+        × (highbit ≤ length read_errors.now)
+        × (highbit ≤ length write_errors.old)
+        × (highbit ≤ length history.old)
+        × (highbit ≤ length low_sym.now)
+        × (highbit ≤ length high_sym.now)
+        × ((s : ℕ) → s < highbit → get_or low_sym.now s 0 < length distances.now)
+        × ((s : ℕ) → s < highbit → get_or high_sym.now s 0 < length distances.now)
+    }
+    ensures {
+        (length write_errors.new ≡ length write_errors.old)
+        × (length history.new ≡ length history.old)
+    }
+{
+    libcorrect_base::viterbi_acs_step_base(
+        read_errors,
+        write_errors,
+        history,
+        low_sym,
+        high_sym,
+        distances,
+        highbit,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libcorrect_rattle_renormalize_u16_base(
+    distances: &mut [u16],
+    n: usize,
+    min_val: u16,
+)
+    requires { n ≤ length distances.old }
+    ensures { length distances.new ≡ length distances.old }
+{
+    libcorrect_base::renormalize_u16_base(distances, n, min_val);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libcorrect_rattle_branch_metric_soft_r2_base(
+    s0: u8,
+    s1: u8,
+    out: &mut [u16],
+)
+    requires { 4 ≤ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    libcorrect_base::branch_metric_soft_r2_base(s0, s1, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libcorrect_rattle_branch_metric_soft_r3_base(
+    s0: u8,
+    s1: u8,
+    s2: u8,
+    out: &mut [u16],
+)
+    requires { 8 ≤ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    libcorrect_base::branch_metric_soft_r3_base(s0, s1, s2, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libcorrect_rattle_rs_syndromes_base(
+    received: &[u8],
+    exp_tbl: &[u8],
+    log_tbl: &[u8],
+    gen_root_exp: &[u8],
+    syndromes: &mut [u8],
+    block_len: usize,
+    min_dist: usize,
+) -> u8
+    requires {
+        (0 < block_len)
+        × (block_len ≤ 255)
+        × (min_dist ≤ 255)
+        × (block_len ≤ length received.now)
+        × (512 ≤ length exp_tbl.now)
+        × (256 ≤ length log_tbl.now)
+        × (min_dist * block_len ≤ length gen_root_exp.now)
+        × (min_dist ≤ length syndromes.old)
+    }
+    ensures {
+        (length syndromes.new ≡ length syndromes.old)
+        × ((result ≡ 0) ⊎ (result ≡ 1))
+    }
+{
+    libcorrect_base::rs_syndromes_base(
+        received,
+        exp_tbl,
+        log_tbl,
+        gen_root_exp,
+        syndromes,
+        block_len,
+        min_dist,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libcorrect_rattle_rs_chien_search_base(
+    locator_log: &[u8],
+    order: usize,
+    exp_tbl: &[u8],
+    elem_exp: &[u8],
+    min_dist: usize,
+    roots_out: &mut [u8],
+    num_skip: usize,
+) -> usize
+    requires {
+        (0 < min_dist)
+        × (min_dist ≤ 255)
+        × (order < min_dist)
+        × (order < length locator_log.now)
+        × (512 ≤ length exp_tbl.now)
+        × (256 * min_dist ≤ length elem_exp.now)
+        × (num_skip + order ≤ length roots_out.old)
+    }
+    ensures {
+        (length roots_out.new ≡ length roots_out.old)
+        × (num_skip ≤ result)
+        × (result ≤ num_skip + 256)
+    }
+{
+    libcorrect_base::rs_chien_search_base(
+        locator_log,
+        order,
+        exp_tbl,
+        elem_exp,
+        min_dist,
+        roots_out,
+        num_skip,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libcorrect_rattle_rs_poly_mod_base(
+    dividend: &[u8],
+    div_order: usize,
+    divisor: &[u8],
+    dsor_order: usize,
+    exp_tbl: &[u8],
+    log_tbl: &[u8],
+    rem: &mut [u8],
+)
+    requires {
+        (dsor_order ≤ div_order)
+        × (div_order < 256)
+        × (div_order < length dividend.now)
+        × (dsor_order < length divisor.now)
+        × (div_order < length rem.old)
+        × (512 ≤ length exp_tbl.now)
+        × (256 ≤ length log_tbl.now)
+    }
+    ensures { length rem.new ≡ length rem.old }
+{
+    libcorrect_base::rs_poly_mod_base(
+        dividend, div_order, divisor, dsor_order, exp_tbl, log_tbl, rem,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libcorrect_rattle_conv_encode_bits_base(
+    msg: &[u8],
+    table: &[u8],
+    rate: usize,
+    order: usize,
+    encoded: &mut [u8],
+) -> usize
+    requires {
+        ((rate ≡ 2) ⊎ (rate ≡ 3))
+        × (2 ≤ order)
+        × (order ≤ 12)
+        × (length msg.now ≤ 65536)
+        × (2 ^ order ≤ length table.now)
+        × ((rate * (8 * length msg.now + order + 1) + 7) / 8 ≤ length encoded.old)
+    }
+    ensures {
+        (length encoded.new ≡ length encoded.old)
+        × (result ≡ rate * (8 * length msg.now + order + 1))
+    }
+{
+    libcorrect_base::conv_encode_bits_base(msg, table, rate, order, encoded)
+}
+
+// ---------------------------------------------------------------------------
+// Optimized proved AVX2 SIMD C exports (`libcorrect_opt`)
+// ---------------------------------------------------------------------------
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libcorrect_rattle_viterbi_acs_step_opt(
+    read_errors: &[u16],
+    write_errors: &mut [u16],
+    history: &mut [u8],
+    low_sym: &[u8],
+    high_sym: &[u8],
+    distances: &[u16],
+    highbit: usize,
+)
+    requires {
+        (highbit % 16 ≡ 0)
+        × (highbit ≤ length read_errors.now)
+        × (highbit ≤ length write_errors.old)
+        × (highbit ≤ length history.old)
+        × (highbit ≤ length low_sym.now)
+        × (highbit ≤ length high_sym.now)
+        × (length distances.now ≤ 16)
+    }
+    ensures {
+        (length write_errors.new ≡ length write_errors.old)
+        × (length history.new ≡ length history.old)
+    }
+{
+    libcorrect_opt::viterbi_acs_step_opt(
+        read_errors,
+        write_errors,
+        history,
+        low_sym,
+        high_sym,
+        distances,
+        highbit,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libcorrect_rattle_viterbi_inner_block_soft_opt(
+    soft: &[u8],
+    rate: usize,
+    low_sym: &[u8],
+    high_sym: &[u8],
+    errors_a: &mut [u16],
+    errors_b: &mut [u16],
+    history: &mut [u8],
+    highbit: usize,
+    hist_index: usize,
+    cap: usize,
+    steps: usize,
+    read_is_a_in: u8,
+) -> u8
+    requires {
+        ((rate ≡ 2) ⊎ (rate ≡ 3))
+        × (highbit % 16 ≡ 0)
+        × (0 < cap)
+        × (hist_index < cap)
+        × (steps ≤ 1000000)
+        × (highbit ≤ 4096)
+        × (cap ≤ 4096)
+        × (steps * rate ≤ length soft.now)
+        × (highbit ≤ length low_sym.now)
+        × (highbit ≤ length high_sym.now)
+        × (highbit ≤ length errors_a.old)
+        × (highbit ≤ length errors_b.old)
+        × (cap * highbit ≤ length history.old)
+    }
+    ensures {
+        (length errors_a.new ≡ length errors_a.old)
+        × (length errors_b.new ≡ length errors_b.old)
+        × (length history.new ≡ length history.old)
+        × ((result ≡ 0) ⊎ (result ≡ 1))
+    }
+{
+    libcorrect_opt::viterbi_inner_block_soft_opt(
+        soft,
+        rate,
+        low_sym,
+        high_sym,
+        errors_a,
+        errors_b,
+        history,
+        highbit,
+        hist_index,
+        cap,
+        steps,
+        read_is_a_in,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libcorrect_rattle_viterbi_inner_block_hard_opt(
+    hard_syms: &[u8],
+    rate: usize,
+    low_sym: &[u8],
+    high_sym: &[u8],
+    errors_a: &mut [u16],
+    errors_b: &mut [u16],
+    history: &mut [u8],
+    highbit: usize,
+    hist_index: usize,
+    cap: usize,
+    steps: usize,
+    read_is_a_in: u8,
+) -> u8
+    requires {
+        ((rate ≡ 2) ⊎ (rate ≡ 3))
+        × (highbit % 16 ≡ 0)
+        × (0 < cap)
+        × (hist_index < cap)
+        × (steps ≤ 1000000)
+        × (highbit ≤ 4096)
+        × (cap ≤ 4096)
+        × (steps ≤ length hard_syms.now)
+        × (highbit ≤ length low_sym.now)
+        × (highbit ≤ length high_sym.now)
+        × (highbit ≤ length errors_a.old)
+        × (highbit ≤ length errors_b.old)
+        × (cap * highbit ≤ length history.old)
+    }
+    ensures {
+        (length errors_a.new ≡ length errors_a.old)
+        × (length errors_b.new ≡ length errors_b.old)
+        × (length history.new ≡ length history.old)
+        × ((result ≡ 0) ⊎ (result ≡ 1))
+    }
+{
+    libcorrect_opt::viterbi_inner_block_hard_opt(
+        hard_syms,
+        rate,
+        low_sym,
+        high_sym,
+        errors_a,
+        errors_b,
+        history,
+        highbit,
+        hist_index,
+        cap,
+        steps,
+        read_is_a_in,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libcorrect_rattle_viterbi_inner_k7_soft_opt(
+    soft: &[u8],
+    sym_b: &[u8],
+    errors: &mut [u16],
+    history: &mut [u8],
+    rate: usize,
+    hist_index: usize,
+    cap: usize,
+    steps: usize,
+)
+    requires {
+        ((rate ≡ 2) ⊎ (rate ≡ 3))
+        × (0 < cap)
+        × (hist_index < cap)
+        × (steps ≤ 1000000)
+        × (cap ≤ 4096)
+        × (steps * rate ≤ length soft.now)
+        × (256 ≤ length sym_b.now)
+        × (64 ≤ length errors.old)
+        × (cap * 64 ≤ length history.old)
+    }
+    ensures {
+        (length errors.new ≡ length errors.old)
+        × (length history.new ≡ length history.old)
+    }
+{
+    libcorrect_opt::viterbi_inner_k7_soft_opt(
+        soft, sym_b, errors, history, rate, hist_index, cap, steps,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libcorrect_rattle_viterbi_inner_k7_hard_opt(
+    hard_syms: &[u8],
+    sym_u8: &[u8],
+    errors: &mut [u16],
+    history: &mut [u8],
+    rate: usize,
+    hist_index: usize,
+    cap: usize,
+    steps: usize,
+)
+    requires {
+        ((rate ≡ 2) ⊎ (rate ≡ 3))
+        × (0 < cap)
+        × (hist_index < cap)
+        × (steps ≤ 1000000)
+        × (cap ≤ 4096)
+        × (steps ≤ length hard_syms.now)
+        × (128 ≤ length sym_u8.now)
+        × (64 ≤ length errors.old)
+        × (cap * 64 ≤ length history.old)
+    }
+    ensures {
+        (length errors.new ≡ length errors.old)
+        × (length history.new ≡ length history.old)
+    }
+{
+    libcorrect_opt::viterbi_inner_k7_hard_opt(
+        hard_syms, sym_u8, errors, history, rate, hist_index, cap, steps,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libcorrect_rattle_viterbi_inner_k9_soft_r2_opt(
+    soft: &[u8],
+    sym_b: &[u8],
+    errors_a: &mut [u16],
+    errors_b: &mut [u16],
+    history: &mut [u8],
+    hist_index: usize,
+    cap: usize,
+    steps: usize,
+    read_is_a_in: u8,
+) -> u8
+    requires {
+        (0 < cap)
+        × (hist_index < cap)
+        × (steps ≤ 1000000)
+        × (cap ≤ 4096)
+        × (steps * 2 ≤ length soft.now)
+        × (1024 ≤ length sym_b.now)
+        × (256 ≤ length errors_a.old)
+        × (256 ≤ length errors_b.old)
+        × (cap * 256 ≤ length history.old)
+    }
+    ensures {
+        (length errors_a.new ≡ length errors_a.old)
+        × (length errors_b.new ≡ length errors_b.old)
+        × (length history.new ≡ length history.old)
+        × ((result ≡ 0) ⊎ (result ≡ 1))
+    }
+{
+    libcorrect_opt::viterbi_inner_k9_soft_r2_opt(
+        soft, sym_b, errors_a, errors_b, history, hist_index, cap, steps, read_is_a_in,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libcorrect_rattle_viterbi_search_and_renorm_opt(
+    distances: &mut [u16],
+    n: usize,
+    do_renorm: u8,
+) -> usize
+    requires {
+        (0 < n)
+        × (n % 16 ≡ 0)
+        × (n ≤ length distances.old)
+    }
+    ensures {
+        (length distances.new ≡ length distances.old)
+        × (result < n)
+    }
+{
+    libcorrect_opt::viterbi_search_and_renorm_opt(distances, n, do_renorm)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libcorrect_rattle_rs_syndromes_opt(
+    received: &[u8],
+    gf_mul_lo: &[u8],
+    gf_mul_hi: &[u8],
+    root_pow_t: &[u8],
+    syndromes: &mut [u8],
+    block_len: usize,
+    min_dist: usize,
+) -> u8
+    requires {
+        ((min_dist ≡ 16) ⊎ (min_dist ≡ 32))
+        × (block_len ≤ 255)
+        × (block_len ≤ length received.now)
+        × (4096 ≤ length gf_mul_lo.now)
+        × (4096 ≤ length gf_mul_hi.now)
+        × (block_len * min_dist ≤ length root_pow_t.now)
+        × (min_dist ≤ length syndromes.old)
+    }
+    ensures {
+        (length syndromes.new ≡ length syndromes.old)
+        × ((result ≡ 0) ⊎ (result ≡ 1))
+    }
+{
+    libcorrect_opt::rs_syndromes_opt(
+        received, gf_mul_lo, gf_mul_hi, root_pow_t, syndromes, block_len, min_dist,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libcorrect_rattle_rs_chien_search_opt(
+    locator: &[u8],
+    order: usize,
+    gf_mul_lo: &[u8],
+    gf_mul_hi: &[u8],
+    elem_pow_t: &[u8],
+    roots_out: &mut [u8],
+    num_skip: usize,
+) -> usize
+    requires {
+        (order ≤ 255)
+        × (order < length locator.now)
+        × (4096 ≤ length gf_mul_lo.now)
+        × (4096 ≤ length gf_mul_hi.now)
+        × ((order + 1) * 256 ≤ length elem_pow_t.now)
+        × (num_skip + order ≤ length roots_out.old)
+    }
+    ensures {
+        (length roots_out.new ≡ length roots_out.old)
+        × (num_skip ≤ result)
+        × (result ≤ num_skip + 256)
+    }
+{
+    libcorrect_opt::rs_chien_search_opt(
+        locator, order, gf_mul_lo, gf_mul_hi, elem_pow_t, roots_out, num_skip,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libcorrect_rattle_rs_encode_lfsr_opt(
+    msg: &[u8],
+    gen_mul: &[u8],
+    min_dist: usize,
+    encoded: &mut [u8],
+)
+    requires {
+        ((min_dist ≡ 16) ⊎ (min_dist ≡ 32))
+        × (length msg.now ≤ 255)
+        × (256 * min_dist ≤ length gen_mul.now)
+        × (length msg.now + min_dist ≤ length encoded.old)
+    }
+    ensures { length encoded.new ≡ length encoded.old }
+{
+    libcorrect_opt::rs_encode_lfsr_opt(msg, gen_mul, min_dist, encoded);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libcorrect_rattle_conv_encode_bits_opt(
+    msg: &[u8],
+    rev_table: &[u8],
+    rate: usize,
+    order: usize,
+    encoded: &mut [u8],
+) -> usize
+    requires {
+        ((rate ≡ 2) ⊎ (rate ≡ 3))
+        × (2 ≤ order)
+        × (order ≤ 12)
+        × (length msg.now ≤ 65536)
+        × (2 ^ order ≤ length rev_table.now)
+        × ((rate * (8 * length msg.now + order + 1) + 7) / 8 ≤ length encoded.old)
+    }
+    ensures {
+        (length encoded.new ≡ length encoded.old)
+        × (result ≡ rate * (8 * length msg.now + order + 1))
+    }
+{
+    libcorrect_opt::conv_encode_bits_opt(msg, rev_table, rate, order, encoded)
+}

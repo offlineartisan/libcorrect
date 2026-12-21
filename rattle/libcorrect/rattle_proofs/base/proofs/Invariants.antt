@@ -1,0 +1,124 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleGenerated.Prelude use Bool, cond, eqb, leb, min, ◌⊎◌
+from native.List use get_or, length
+from std.Path use ◌≡◌
+from Rattle.libcorrect_base.crate.given use
+    conv_encode_bits_base-given,
+    renormalize_u16_base-given,
+    rs_chien_search_base-given,
+    rs_poly_mod_base-given,
+    rs_syndromes_base-given,
+    viterbi_acs_step_base-given
+from Rattle.libcorrect_base.specs use acs_err, acs_hist, wrap_add_u16, wrap_sub_u16
+
+abbrev pub viterbi_acs_step_base {𝓁} : viterbi_acs_step_base-given {𝓁, _}
+viterbi_acs_step_base = record {
+  loop-s = λ now.
+    (now.s ≤ now.highbit)
+    × (length now.write_errors.old ≡ length now.args.write_errors.old)
+    × (length now.history.old ≡ length now.args.history.old)
+    × ((k : ℕ) → k < now.s →
+        let base = k / 2 in
+        let highbase = now.highbit / 2 in
+        let low_err = wrap_add_u16
+            (get_or now.distances.now (get_or now.low_sym.now k 0) 0)
+            (get_or now.read_errors.now base 0) in
+        let high_err = wrap_add_u16
+            (get_or now.distances.now (get_or now.high_sym.now k 0) 0)
+            (get_or now.read_errors.now (highbase + base) 0) in
+        (get_or now.write_errors.old k 0 ≡ acs_err low_err high_err)
+        × (get_or now.history.old k 0 ≡ acs_hist low_err high_err));
+  loop-s-measure = λ now. now.highbit - now.s;
+}
+
+abbrev pub renormalize_u16_base {𝓁} : renormalize_u16_base-given {𝓁, _}
+renormalize_u16_base = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (length now.distances.old ≡ length now.args.distances.old)
+    × ((k : ℕ) → k < now.i →
+        get_or now.distances.old k 0 ≡ wrap_sub_u16 (get_or now.args.distances.old k 0) now.min_val)
+    × ((k : ℕ) → now.i ≤ k → k < now.n →
+        get_or now.distances.old k 0 ≡ get_or now.args.distances.old k 0);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub rs_syndromes_base {𝓁} : rs_syndromes_base-given {𝓁, _}
+rs_syndromes_base = record {
+  loop-k = λ now.
+    (now.k ≤ now.min_dist)
+    × (length now.syndromes.old ≡ length now.args.syndromes.old)
+    × ((now.all_zero ≡ 0) ⊎ (now.all_zero ≡ 1));
+  loop-k-measure = λ now. now.min_dist - now.k;
+  loop-i = λ now. now.i ≤ now.block_len;
+  loop-i-measure = λ now. now.block_len - now.i;
+}
+
+abbrev pub rs_chien_search_base {𝓁} : rs_chien_search_base-given {𝓁, _}
+rs_chien_search_base = record {
+  loop-c = λ now.
+    (now.c ≤ now.order)
+    × (length now.roots_out.old ≡ length now.args.roots_out.old);
+  loop-c-measure = λ now. now.order - now.c;
+  loop-x = λ now.
+    (now.x ≤ 256)
+    × (now.num_skip ≤ now.root)
+    × (now.root ≤ now.num_skip + now.x)
+    × (length now.roots_out.old ≡ length now.args.roots_out.old);
+  loop-x-measure = λ now. 256 - now.x;
+  loop-j = λ now. now.j ≤ now.order + 1;
+  loop-j-measure = λ now. now.order + 1 - now.j;
+}
+
+abbrev pub rs_poly_mod_base {𝓁} : rs_poly_mod_base-given {𝓁, _}
+rs_poly_mod_base = record {
+  loop-ci = λ now.
+    (now.ci ≤ now.div_order + 1)
+    × (length now.rem.old ≡ length now.args.rem.old);
+  loop-ci-measure = λ now. now.div_order + 1 - now.ci;
+  loop-i = λ now.
+    (now.i ≤ now.div_order)
+    × (length now.rem.old ≡ length now.args.rem.old);
+  loop-i-measure = λ now. now.i;
+  loop-j = λ now.
+    (now.j ≤ now.dsor_order + 1)
+    × (length now.rem.old ≡ length now.args.rem.old);
+  loop-j-measure = λ now. now.dsor_order + 1 - now.j;
+}
+
+abbrev pub conv_encode_bits_base {𝓁} : conv_encode_bits_base-given {𝓁, _}
+conv_encode_bits_base = record {
+  loop-mi = λ now.
+    (now.mi ≤ length now.msg.now)
+    × (now.cur_len < 8)
+    × (now.byte_idx * 8 + now.cur_len ≡ now.mi * 8 * now.rate)
+    × (length now.encoded.old ≡ length now.args.encoded.old);
+  loop-mi-measure = λ now. length now.msg - now.mi;
+  loop-bit = λ now.
+    (now.bit ≤ 8)
+    × (now.cur_len < 8)
+    × (now.byte_idx * 8 + now.cur_len ≡ (now.mi * 8 + now.bit) * now.rate)
+    × (length now.encoded.old ≡ length now.args.encoded.old);
+  loop-bit-measure = λ now. 8 - now.bit;
+  loop-r = λ now.
+    (now.r ≤ now.rate)
+    × (now.cur_len < 8)
+    × (now.byte_idx * 8 + now.cur_len ≡ (now.mi * 8 + now.bit) * now.rate + now.r)
+    × (length now.encoded.old ≡ length now.args.encoded.old);
+  loop-r-measure = λ now. now.rate - now.r;
+  loop-tail = λ now.
+    (now.tail ≤ now.order + 1)
+    × (now.cur_len < 8)
+    × (now.byte_idx * 8 + now.cur_len ≡ (length now.msg.now * 8 + now.tail) * now.rate)
+    × (length now.encoded.old ≡ length now.args.encoded.old);
+  loop-tail-measure = λ now. now.order + 1 - now.tail;
+  loop-r-2 = λ now.
+    (now.r ≤ now.rate)
+    × (now.cur_len < 8)
+    × (now.byte_idx * 8 + now.cur_len ≡ (length now.msg.now * 8 + now.tail) * now.rate + now.r)
+    × (length now.encoded.old ≡ length now.args.encoded.old);
+  loop-r-2-measure = λ now. now.rate - now.r;
+}

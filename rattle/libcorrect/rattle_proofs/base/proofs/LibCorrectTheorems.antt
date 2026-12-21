@@ -1,0 +1,78 @@
+-- Mechanized 0-hole algebraic and arithmetic theorems for `libcorrect` (Regime A).
+-- Covers GF(2^8) XOR involution/cancellation, Viterbi ACS optimality/monotonicity/
+-- renormalization invariance/SIMD tie-breaking equivalence, and soft branch-metric bounds.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, bit_xor, cond, eqb, leb, min
+from native.Bits use bit_xor-zero, bit_xor_assoc, bit_xor_cancel_right, bit_xor_comm
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+from Rattle.libcorrect_base.specs use acs_err, acs_hist, soft_bit_dist, soft_r2, soft_r3
+
+-- 1. GF(2^8) XOR involution / error-correction cancellation: (r ^ e) ^ e == r
+pub gf256-xor-involution : (r e : ℕ) → bit_xor (bit_xor r e) e ≡ r
+gf256-xor-involution r e = bit_xor_cancel_right r e
+
+-- 2. GF(2^8) XOR self-cancellation: a ^ a == 0
+pub gf256-xor-self : (a : ℕ) → bit_xor a a ≡ 0
+gf256-xor-self a =
+  let h0 : bit_xor 0 a ≡ a = bit_xor_comm 0 a ∙ bit_xor-zero a in
+  let h1 : bit_xor (bit_xor 0 a) a ≡ 0 = bit_xor_cancel_right 0 a in
+  grind only (h0, h1)
+
+-- 3. GF(2^8) XOR commutativity: a ^ b == b ^ a
+pub gf256-xor-comm : (a b : ℕ) → bit_xor a b ≡ bit_xor b a
+gf256-xor-comm a b = bit_xor_comm a b
+
+-- 4. GF(2^8) XOR associativity: (a ^ b) ^ c == a ^ (b ^ c)
+pub gf256-xor-assoc : (a b c : ℕ) → bit_xor (bit_xor a b) c ≡ bit_xor a (bit_xor b c)
+gf256-xor-assoc a b c = bit_xor_assoc a b c
+
+-- 5. GF(2^8) XOR zero identity: a ^ 0 == a
+pub gf256-xor-zero : (a : ℕ) → bit_xor a 0 ≡ a
+gf256-xor-zero a = bit_xor-zero a
+
+-- 6. Viterbi ACS optimality: survivor metric is <= both incoming path metrics
+pub viterbi-acs-le-both : (a b : ℕ) → (acs_err a b ≤ a) × (acs_err a b ≤ b)
+viterbi-acs-le-both a b = grind
+
+-- 7. Viterbi ACS monotonicity: smaller incoming metrics yield smaller survivor metric
+pub viterbi-acs-monotone : (a1 a2 b1 b2 : ℕ) → a1 ≤ a2 → b1 ≤ b2 → acs_err a1 b1 ≤ acs_err a2 b2
+viterbi-acs-monotone a1 a2 b1 b2 ha hb = grind
+
+-- 8. Viterbi ACS triangle step bound: survivor(p1 + d1, p2 + d2) <= p1 + d1
+pub viterbi-acs-triangle : (p1 p2 d1 d2 : ℕ) → acs_err (p1 + d1) (p2 + d2) ≤ p1 + d1
+viterbi-acs-triangle p1 p2 d1 d2 = grind
+
+-- 9. Viterbi renormalization invariance for survivor metric:
+--    min(a - m, b - m) == min(a, b) - m whenever m <= a and m <= b
+pub viterbi-renorm-min-invariant :
+    (a b m : ℕ) → m ≤ a → m ≤ b → acs_err (a - m) (b - m) ≡ acs_err a b - m
+viterbi-renorm-min-invariant a b m ha hb = grind
+
+-- 10. Viterbi renormalization invariance for survivor tie-breaking:
+--     (a - m <= b - m) == (a <= b) whenever m <= a and m <= b
+pub viterbi-renorm-tie-invariant :
+    (a b m : ℕ) → m ≤ a → m ≤ b → acs_hist (a - m) (b - m) ≡ acs_hist a b
+viterbi-renorm-tie-invariant a b m ha hb = grind
+
+-- 11. SIMD AVX2 ACS tie-breaking equivalence:
+--     cond (eqb (min a b) a) 0 1 == cond (leb a b) 0 1
+--     Justifies computing history via vpminuw + vpcmpeqw without unsigned compare bias.
+pub viterbi-simd-tiebreak-equiv :
+    (a b : ℕ) → cond (eqb (min a b) a) 0 1 ≡ acs_hist a b
+viterbi-simd-tiebreak-equiv a b = grind
+
+-- 12. Soft single-bit branch metric stays within [0, 255]
+pub soft-bit-metric-bound : (bit s : ℕ) → s ≤ 255 → soft_bit_dist bit s ≤ 255
+soft-bit-metric-bound bit s hs = grind
+
+-- 13. Rate-1/2 soft branch metric stays within [0, 510] (justifies renorm_interval = 128)
+pub soft-r2-metric-bound :
+    (b0 b1 s0 s1 : ℕ) → s0 ≤ 255 → s1 ≤ 255 → soft_r2 b0 b1 s0 s1 ≤ 510
+soft-r2-metric-bound b0 b1 s0 s1 h0 h1 = grind
+
+-- 14. Rate-1/3 soft branch metric stays within [0, 765] (justifies renorm_interval = 85)
+pub soft-r3-metric-bound :
+    (b0 b1 b2 s0 s1 s2 : ℕ) → s0 ≤ 255 → s1 ≤ 255 → s2 ≤ 255 →
+    soft_r3 b0 b1 b2 s0 s1 s2 ≤ 765
+soft-r3-metric-bound b0 b1 b2 s0 s1 s2 h0 h1 h2 = grind

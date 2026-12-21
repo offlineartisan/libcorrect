@@ -1,0 +1,204 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use ◌⊎◌
+from native.List use length
+from std.Path use ◌≡◌
+from Rattle.libcorrect_opt.crate.given use
+    conv_encode_bits_opt-given,
+    rs_chien_search_opt-given,
+    rs_encode_lfsr_opt-given,
+    rs_syndromes_opt-given,
+    viterbi_acs_step_opt-given,
+    viterbi_acs_sweep_hard-given,
+    viterbi_acs_sweep_soft-given,
+    viterbi_inner_block_hard_opt-given,
+    viterbi_inner_block_soft_opt-given,
+    viterbi_inner_k7_hard_opt-given,
+    viterbi_inner_k7_soft_opt-given,
+    viterbi_inner_k9_soft_r2_opt-given,
+    viterbi_search_and_renorm_opt-given
+
+abbrev pub viterbi_acs_sweep_soft {𝓁} : viterbi_acs_sweep_soft-given {𝓁, _}
+viterbi_acs_sweep_soft = record {
+  loop-s = λ now.
+    (now.s ≤ now.highbit)
+    × (now.s % 16 ≡ 0)
+    × (length now.write_errors.old ≡ length now.args.write_errors.old)
+    × (length now.history_row.old ≡ length now.args.history_row.old);
+  loop-s-measure = λ now. now.highbit - now.s;
+}
+
+abbrev pub viterbi_acs_sweep_hard {𝓁} : viterbi_acs_sweep_hard-given {𝓁, _}
+viterbi_acs_sweep_hard = record {
+  loop-s = λ now.
+    (now.s ≤ now.highbit)
+    × (now.s % 16 ≡ 0)
+    × (length now.write_errors.old ≡ length now.args.write_errors.old)
+    × (length now.history_row.old ≡ length now.args.history_row.old);
+  loop-s-measure = λ now. now.highbit - now.s;
+}
+
+abbrev pub viterbi_acs_step_opt {𝓁} : viterbi_acs_step_opt-given {𝓁, _}
+viterbi_acs_step_opt = record {
+  loop-i = λ now.
+    (now.i ≤ length now.distances.now)
+    × (length now.lo_arr ≡ 16)
+    × (length now.hi_arr ≡ 16);
+  loop-i-measure = λ now. length now.distances - now.i;
+}
+
+abbrev pub viterbi_inner_block_soft_opt {𝓁} : viterbi_inner_block_soft_opt-given {𝓁, _}
+viterbi_inner_block_soft_opt = record {
+  loop-t = λ now.
+    (now.t ≤ now.steps)
+    × (now.hidx < now.cap)
+    × ((now.read_is_a ≡ 0) ⊎ (now.read_is_a ≡ 1))
+    × (length now.errors_a.old ≡ length now.args.errors_a.old)
+    × (length now.errors_b.old ≡ length now.args.errors_b.old)
+    × (length now.history.old ≡ length now.args.history.old);
+  loop-t-measure = λ now. now.steps - now.t;
+}
+
+abbrev pub viterbi_inner_block_hard_opt {𝓁} : viterbi_inner_block_hard_opt-given {𝓁, _}
+viterbi_inner_block_hard_opt = record {
+  loop-t = λ now.
+    (now.t ≤ now.steps)
+    × (now.hidx < now.cap)
+    × ((now.read_is_a ≡ 0) ⊎ (now.read_is_a ≡ 1))
+    × (length now.errors_a.old ≡ length now.args.errors_a.old)
+    × (length now.errors_b.old ≡ length now.args.errors_b.old)
+    × (length now.history.old ≡ length now.args.history.old);
+  loop-t-measure = λ now. now.steps - now.t;
+}
+
+abbrev pub viterbi_inner_k7_soft_opt {𝓁} : viterbi_inner_k7_soft_opt-given {𝓁, _}
+viterbi_inner_k7_soft_opt = record {
+  loop-t = λ now.
+    (now.t ≤ now.steps)
+    × (now.hidx < now.cap)
+    × (length now.history.old ≡ length now.args.history.old);
+  loop-t-measure = λ now. now.steps - now.t;
+  loop-t-else-rate-eq2 = λ now.
+    (now.t ≤ now.steps)
+    × (now.hidx < now.cap)
+    × (length now.history.old ≡ length now.args.history.old);
+  loop-t-else-rate-eq2-measure = λ now. now.steps - now.t;
+}
+
+abbrev pub viterbi_inner_k7_hard_opt {𝓁} : viterbi_inner_k7_hard_opt-given {𝓁, _}
+viterbi_inner_k7_hard_opt = record {
+  loop-t = λ now.
+    (now.t ≤ now.steps)
+    × (now.hidx < now.cap)
+    × (length now.history.old ≡ length now.args.history.old);
+  loop-t-measure = λ now. now.steps - now.t;
+}
+
+abbrev pub viterbi_inner_k9_soft_r2_opt {𝓁} : viterbi_inner_k9_soft_r2_opt-given {𝓁, _}
+viterbi_inner_k9_soft_r2_opt = record {
+  loop-t = λ now.
+    (now.t ≤ now.steps)
+    × (now.hidx < now.cap)
+    × ((now.read_is_a ≡ 0) ⊎ (now.read_is_a ≡ 1))
+    × (length now.errors_a.old ≡ length now.args.errors_a.old)
+    × (length now.errors_b.old ≡ length now.args.errors_b.old)
+    × (length now.history.old ≡ length now.args.history.old);
+  loop-t-measure = λ now. now.steps - now.t;
+  loop-s = λ now.
+    (now.s ≤ 256)
+    × (now.s % 32 ≡ 0)
+    × (length now.errors_b.old ≡ length now.args.errors_b.old)
+    × (length now.hist_row.old ≡ length now.args.history.old - now.hidx * 256);
+  loop-s-measure = λ now. 256 - now.s;
+  loop-s-else-read_is_a-ne0 = λ now.
+    (now.s ≤ 256)
+    × (now.s % 32 ≡ 0)
+    × (length now.errors_a.old ≡ length now.args.errors_a.old)
+    × (length now.hist_row.old ≡ length now.args.history.old - now.hidx * 256);
+  loop-s-else-read_is_a-ne0-measure = λ now. 256 - now.s;
+}
+
+abbrev pub viterbi_search_and_renorm_opt {𝓁} : viterbi_search_and_renorm_opt-given {𝓁, _}
+viterbi_search_and_renorm_opt = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (now.i % 16 ≡ 0);
+  loop-i-measure = λ now. now.n - now.i;
+  loop-j = λ now.
+    (now.j ≤ now.n)
+    × (now.j % 16 ≡ 0)
+    × (now.bestpath < now.n)
+    × (length now.distances.old ≡ length now.args.distances.old);
+  loop-j-measure = λ now. now.n - now.j;
+}
+
+abbrev pub rs_syndromes_opt {𝓁} : rs_syndromes_opt-given {𝓁, _}
+rs_syndromes_opt = record {
+  loop-i = λ now. now.i ≤ now.block_len;
+  loop-i-measure = λ now. now.block_len - now.i;
+  loop-i-else-min_dist-eq32 = λ now. now.i ≤ now.block_len;
+  loop-i-else-min_dist-eq32-measure = λ now. now.block_len - now.i;
+}
+
+abbrev pub rs_chien_search_opt {𝓁} : rs_chien_search_opt-given {𝓁, _}
+rs_chien_search_opt = record {
+  loop-c = λ now.
+    (now.c ≤ now.order)
+    × (length now.roots_out.old ≡ length now.args.roots_out.old);
+  loop-c-measure = λ now. now.order - now.c;
+  loop-blk = λ now.
+    (now.blk ≤ 256)
+    × (now.blk % 16 ≡ 0)
+    × (now.num_skip ≤ now.root)
+    × (now.root ≤ now.num_skip + now.blk)
+    × (length now.roots_out.old ≡ length now.args.roots_out.old);
+  loop-blk-measure = λ now. 256 - now.blk;
+  loop-j = λ now. now.j ≤ now.order + 1;
+  loop-j-measure = λ now. now.order + 1 - now.j;
+  loop-lane = λ now.
+    (now.lane ≤ 16)
+    × (now.num_skip ≤ now.root)
+    × (now.root ≤ now.num_skip + now.blk + now.lane)
+    × (length now.roots_out.old ≡ length now.args.roots_out.old);
+  loop-lane-measure = λ now. 16 - now.lane;
+}
+
+abbrev pub rs_encode_lfsr_opt {𝓁} : rs_encode_lfsr_opt-given {𝓁, _}
+rs_encode_lfsr_opt = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (length now.encoded.old ≡ length now.args.encoded.old);
+  loop-i-measure = λ now. now.n - now.i;
+  loop-i-else-min_dist-eq32 = λ now.
+    (now.i ≤ now.n)
+    × (length now.encoded.old ≡ length now.args.encoded.old);
+  loop-i-else-min_dist-eq32-measure = λ now. now.n - now.i;
+}
+
+abbrev pub conv_encode_bits_opt {𝓁} : conv_encode_bits_opt-given {𝓁, _}
+conv_encode_bits_opt = record {
+  loop-i = λ now.
+    (now.i ≤ length now.msg.now)
+    × (now.out_idx ≡ now.i * 2)
+    × (length now.encoded.old ≡ length now.args.encoded.old);
+  loop-i-measure = λ now. length now.msg - now.i;
+  loop-i-else-rate-eq2 = λ now.
+    (now.i ≤ length now.msg.now)
+    × (now.out_idx ≡ now.i * 3)
+    × (length now.encoded.old ≡ length now.args.encoded.old);
+  loop-i-else-rate-eq2-measure = λ now. length now.msg - now.i;
+  loop-tail = λ now.
+    (now.tail ≤ now.order + 1)
+    × (now.cur_len < 8)
+    × (now.out_idx * 8 + now.cur_len ≡ (length now.msg.now * 8 + now.tail) * now.rate)
+    × (length now.encoded.old ≡ length now.args.encoded.old);
+  loop-tail-measure = λ now. now.order + 1 - now.tail;
+  loop-r = λ now.
+    (now.r ≤ now.rate)
+    × (now.cur_len < 8)
+    × (now.out_idx * 8 + now.cur_len ≡ (length now.msg.now * 8 + now.tail) * now.rate + now.r)
+    × (length now.encoded.old ≡ length now.args.encoded.old);
+  loop-r-measure = λ now. now.rate - now.r;
+}
