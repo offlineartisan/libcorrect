@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DEMO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORK="$DEMO_DIR/work"
+
+if [[ ! -x "$WORK/bin/packetdump" || ! -f "$WORK/install-rattle/lib/libcorrect.so" || ! -f "$WORK/install-backport/lib/libcorrect.so" ]]; then
+    "$DEMO_DIR/build"
+fi
+
+echo "=== Verifying goestools compute_sync_words + upstream libcorrect test runners across all 3 arms ==="
+EXPECTED_SYNC="$(LD_LIBRARY_PATH="$WORK/install-stock/lib" "$WORK/bin/compute_sync_words")"
+for arm in stock rattle backport; do
+    echo "--- arm=$arm ---"
+    GOT_SYNC="$(LD_LIBRARY_PATH="$WORK/install-$arm/lib" "$WORK/bin/compute_sync_words")"
+    if [[ "$GOT_SYNC" != "$EXPECTED_SYNC" ]]; then
+        echo "ERROR: compute_sync_words mismatch on arm=$arm" >&2
+        exit 1
+    fi
+    LD_LIBRARY_PATH="$WORK/install-$arm/lib" "$WORK/bin/reed_solomon_test_runner" | tail -n 1
+    LD_LIBRARY_PATH="$WORK/install-$arm/lib" "$WORK/bin/convolutional_test_runner" | grep -c "test passed" | xargs -I{} echo "convolutional_test_runner: {} BER cases passed"
+    LD_LIBRARY_PATH="$WORK/install-$arm/lib" "$WORK/bin/convolutional_sse_test_runner" | grep -c "test passed" | xargs -I{} echo "convolutional_sse_test_runner: {} BER cases passed"
+done
+
+echo "=== Running Gates R, P, and M ==="
+python3 "$DEMO_DIR/bench_goestools.py" "$@"

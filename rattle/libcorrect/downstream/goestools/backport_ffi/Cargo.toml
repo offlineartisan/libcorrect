@@ -1,0 +1,18 @@
+[workspace]
+
+[package]
+name = "libcorrect_backport_ffi"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+libcorrect_gedk = { path = "../../../gedk_app" }
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "thin"

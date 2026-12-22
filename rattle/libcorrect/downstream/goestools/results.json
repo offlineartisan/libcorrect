@@ -1,0 +1,356 @@
+{
+  "dependent": "pietern/goestools",
+  "dependent_commit": "80ece1a7ab8a93fb5dfa50d47387ae7c4a8f2a73",
+  "libcorrect_submodule_commit": "a3c8890b43486822900a2c65a33701fe35bdc0e2",
+  "host": {
+    "cpu_model": "AMD Ryzen 9 7900X3D 12-Core Processor",
+    "governor": "performance",
+    "kernel": "7.3.6-11-omarchy",
+    "compiler": "cc (GCC) 16.2.1 20260810"
+  },
+  "protocol": {
+    "rounds": 15,
+    "frames": 2000,
+    "seed": 20261221,
+    "cpu_pin": "taskset -c 0",
+    "ci_method": "bootstrap_10000_median_ratio_95pct"
+  },
+  "ldd": {
+    "stock": [
+      "libcorrect.so => /home/offlineartisan/.t3/worktrees/rattle/rattle-native-3bb53374c6fa6507/dsp_flow/libcorrect/downstream/goestools/work/install-stock/lib/libcorrect.so (0x00007fc738c76000)"
+    ],
+    "rattle": [
+      "libcorrect.so => /home/offlineartisan/.t3/worktrees/rattle/rattle-native-3bb53374c6fa6507/dsp_flow/libcorrect/downstream/goestools/work/install-rattle/lib/libcorrect.so (0x00007f312caf5000)",
+      "liblibcorrect_rattle.so => /home/offlineartisan/.t3/worktrees/rattle/rattle-native-3bb53374c6fa6507/dsp_flow/libcorrect/downstream/goestools/work/install-rattle/lib/liblibcorrect_rattle.so (0x00007f311c200000)"
+    ],
+    "backport": [
+      "libcorrect.so => /home/offlineartisan/.t3/worktrees/rattle/rattle-native-3bb53374c6fa6507/dsp_flow/libcorrect/downstream/goestools/work/install-backport/lib/libcorrect.so (0x00007f944e5b6000)"
+    ]
+  },
+  "gate_r": {
+    "viterbi_sse_soft_k7_16448b": {
+      "stock_us": 213.05588,
+      "rattle_us": 73.191305,
+      "backport_us": 51.63083,
+      "rattle_speedup": {
+        "median": 2.910945227715232,
+        "ci95_lo": 2.8976347722172267,
+        "ci95_hi": 2.9211046057310623
+      },
+      "backport_speedup": {
+        "median": 4.126524404120561,
+        "ci95_lo": 4.109068505347201,
+        "ci95_hi": 4.144349578457241
+      },
+      "sha256": "daa5326064122dacca181605e4ea2727843b101ffc77f94768fcf479832270b4"
+    },
+    "viterbi_scalar_soft_k7_16448b": {
+      "stock_us": 504.53767999999997,
+      "rattle_us": 74.550565,
+      "backport_us": 51.40225,
+      "rattle_speedup": {
+        "median": 6.767724429720954,
+        "ci95_lo": 6.754302102097999,
+        "ci95_hi": 6.7853721347294105
+      },
+      "backport_speedup": {
+        "median": 9.815478505318346,
+        "ci95_lo": 9.778101798747787,
+        "ci95_hi": 9.84723189119125
+      },
+      "sha256": "daa5326064122dacca181605e4ea2727843b101ffc77f94768fcf479832270b4"
+    },
+    "conv_encode_k7_1028B": {
+      "stock_us": 45.7479315,
+      "rattle_us": 6.339099,
+      "backport_us": 4.624709,
+      "rattle_speedup": {
+        "median": 7.216787669667251,
+        "ci95_lo": 7.184225441712456,
+        "ci95_hi": 7.318370250620098
+      },
+      "backport_speedup": {
+        "median": 9.892067046813107,
+        "ci95_lo": 9.867133881822074,
+        "ci95_hi": 10.038066859037002
+      },
+      "sha256": "1496fffb549f0ee30c9aaf1fd57f7b664eb356ec3c6b165db85dd0e64fdce785"
+    },
+    "rs_decode_ccsds_0err": {
+      "stock_us": 4.325059,
+      "rattle_us": 2.6381655,
+      "backport_us": 1.0587645,
+      "rattle_speedup": {
+        "median": 1.6394191342430946,
+        "ci95_lo": 1.6330003509031732,
+        "ci95_hi": 1.6502289779518717
+      },
+      "backport_speedup": {
+        "median": 4.0850056835113,
+        "ci95_lo": 4.058009510155675,
+        "ci95_hi": 4.113857681797491
+      },
+      "sha256": "a86b47626b8d220dfec0264ad1b6980680a21112882b331dba66aff860444215"
+    },
+    "rs_decode_ccsds_8err": {
+      "stock_us": 7.5042539999999995,
+      "rattle_us": 3.9606174999999997,
+      "backport_us": 1.8605205,
+      "rattle_speedup": {
+        "median": 1.8947181847275079,
+        "ci95_lo": 1.878343970353108,
+        "ci95_hi": 1.9085315889650805
+      },
+      "backport_speedup": {
+        "median": 4.033416455233898,
+        "ci95_lo": 3.9889249732492127,
+        "ci95_hi": 4.075900825787278
+      },
+      "sha256": "a86b47626b8d220dfec0264ad1b6980680a21112882b331dba66aff860444215"
+    },
+    "rs_encode_ccsds_223B": {
+      "stock_us": 4.434731,
+      "rattle_us": 1.25254,
+      "backport_us": 1.284345,
+      "rattle_speedup": {
+        "median": 3.5405903204688074,
+        "ci95_lo": 3.52924388894884,
+        "ci95_hi": 3.5497290408032436
+      },
+      "backport_speedup": {
+        "median": 3.452912574113653,
+        "ci95_lo": 3.4427538677929355,
+        "ci95_hi": 3.463518603532746
+      },
+      "sha256": "37655e5eb85627174df728452dbd180ca537736b3f16baaed91bb27db9b5e941"
+    }
+  },
+  "gate_p": {
+    "lrit_clean_2000f": {
+      "wall_ms": 623.666047,
+      "f_viterbi": 0.6881524528462907,
+      "f_conv_encode": 0.2185361118432025,
+      "f_rs_decode": 0.05480965360296421,
+      "f_total": 0.9614982182924574,
+      "calls": {
+        "conv_decode_soft": 2000,
+        "conv_encode": 2000,
+        "rs_decode": 8000
+      },
+      "amdahl_pred": {
+        "rattle": 2.9531846931447703,
+        "backport": 4.1532667489361
+      }
+    },
+    "lrit_noisy_2000f": {
+      "wall_ms": 640.530181,
+      "f_viterbi": 0.6668903943497395,
+      "f_conv_encode": 0.21305494268348926,
+      "f_rs_decode": 0.07935888972575986,
+      "f_total": 0.9593042267589886,
+      "calls": {
+        "conv_decode_soft": 2000,
+        "conv_encode": 2000,
+        "rs_decode": 8000
+      },
+      "amdahl_pred": {
+        "rattle": 2.9308348025177327,
+        "backport": 4.106442937061542
+      }
+    }
+  },
+  "gate_m": {
+    "lrit_clean_2000f": {
+      "n_frames": 2000,
+      "total_symbols": 32768000,
+      "decoded_bytes": 1784000,
+      "truth_sha256": "30012796a702cd426abcd821172607e0b7effdb186de45e92e650e87242e84cb",
+      "diff_bytes_vs_truth": 0,
+      "diff_bytes_across_arms": 0,
+      "rounds": 15,
+      "arms": {
+        "stock": {
+          "median_ms": 604.05101,
+          "frames_per_sec": 3310.978653938514,
+          "msym_per_sec": 54.247074266128614,
+          "cycles_median": 2936050526,
+          "instructions_median": 13506388819,
+          "ipc": 4.600189506071191,
+          "samples_ms": [
+            695.201662,
+            614.563046,
+            604.05101,
+            604.097709,
+            586.315915,
+            612.964256,
+            576.185649,
+            592.335609,
+            577.958359,
+            643.700739,
+            728.414915,
+            793.10336,
+            599.59634,
+            601.761641,
+            595.426304
+          ]
+        },
+        "rattle": {
+          "median_ms": 205.065898,
+          "frames_per_sec": 9752.962435519143,
+          "msym_per_sec": 159.79253654354562,
+          "cycles_median": 987307294,
+          "instructions_median": 3649412067,
+          "ipc": 3.696328477646191,
+          "samples_ms": [
+            195.235335,
+            201.746152,
+            195.59362,
+            225.267521,
+            207.240865,
+            200.080935,
+            205.065898,
+            195.074042,
+            196.902056,
+            196.466115,
+            257.54067,
+            219.148072,
+            211.57365,
+            207.724077,
+            205.399358
+          ]
+        },
+        "backport": {
+          "median_ms": 194.626709,
+          "frames_per_sec": 10276.081891720216,
+          "msym_per_sec": 168.36332571394402,
+          "cycles_median": 947089357,
+          "instructions_median": 2828171273,
+          "ipc": 2.9861715286913526,
+          "samples_ms": [
+            190.57304,
+            194.129812,
+            200.958108,
+            194.729462,
+            193.481291,
+            194.626709,
+            192.937736,
+            195.096565,
+            193.863521,
+            193.603331,
+            218.911776,
+            207.408032,
+            194.420902,
+            195.684823,
+            202.238422
+          ]
+        }
+      },
+      "rattle_speedup": {
+        "median": 2.945643404833699,
+        "ci95_lo": 2.8581988836998917,
+        "ci95_hi": 3.1211611421670478
+      },
+      "backport_speedup": {
+        "median": 3.1036388227681537,
+        "ci95_lo": 3.030899123609657,
+        "ci95_hi": 3.2894770740600565
+      }
+    },
+    "lrit_noisy_2000f": {
+      "n_frames": 2000,
+      "total_symbols": 32768000,
+      "decoded_bytes": 1784000,
+      "truth_sha256": "30012796a702cd426abcd821172607e0b7effdb186de45e92e650e87242e84cb",
+      "diff_bytes_vs_truth": 0,
+      "diff_bytes_across_arms": 0,
+      "rounds": 15,
+      "arms": {
+        "stock": {
+          "median_ms": 595.760514,
+          "frames_per_sec": 3357.0536364885706,
+          "msym_per_sec": 55.00196678022875,
+          "cycles_median": 2905647054,
+          "instructions_median": 13888727077,
+          "ipc": 4.77990850880542,
+          "samples_ms": [
+            595.760514,
+            586.669356,
+            593.862429,
+            611.060483,
+            607.06196,
+            625.277681,
+            588.313414,
+            624.493736,
+            591.553892,
+            677.686951,
+            594.983273,
+            594.881802,
+            605.772112,
+            618.228973,
+            591.791781
+          ]
+        },
+        "rattle": {
+          "median_ms": 211.29648,
+          "frames_per_sec": 9465.373015205932,
+          "msym_per_sec": 155.080671481134,
+          "cycles_median": 997411915,
+          "instructions_median": 3826522322,
+          "ipc": 3.8364513842808865,
+          "samples_ms": [
+            211.948047,
+            207.100353,
+            206.263205,
+            207.799299,
+            218.834823,
+            211.610431,
+            209.48194,
+            207.369391,
+            220.793323,
+            211.29648,
+            212.504296,
+            208.003796,
+            216.581187,
+            229.112368,
+            209.307223
+          ]
+        },
+        "backport": {
+          "median_ms": 202.710832,
+          "frames_per_sec": 9866.270984473094,
+          "msym_per_sec": 161.64898380960716,
+          "cycles_median": 974423006,
+          "instructions_median": 2950134461,
+          "ipc": 3.027570616492608,
+          "samples_ms": [
+            202.710832,
+            202.189209,
+            200.675336,
+            203.266599,
+            202.023417,
+            203.821465,
+            203.104334,
+            202.272897,
+            202.572853,
+            211.551361,
+            207.057814,
+            202.277887,
+            205.731575,
+            202.249555,
+            204.423921
+          ]
+        }
+      },
+      "rattle_speedup": {
+        "median": 2.8195477463704077,
+        "ci95_lo": 2.7945902279547328,
+        "ci95_hi": 2.921542998038693
+      },
+      "backport_speedup": {
+        "median": 2.938967336486488,
+        "ci95_lo": 2.9143385523849723,
+        "ci95_hi": 3.0209706394821643
+      }
+    }
+  }
+}

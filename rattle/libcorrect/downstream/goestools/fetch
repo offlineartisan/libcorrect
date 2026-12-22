@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DEMO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORK="$DEMO_DIR/work"
+GOESTOOLS_DIR="$WORK/goestools"
+PINNED_SHA="80ece1a7ab8a93fb5dfa50d47387ae7c4a8f2a73"
+PINNED_LIBCORRECT_SHA="a3c8890b43486822900a2c65a33701fe35bdc0e2"
+
+mkdir -p "$WORK"
+
+if [[ ! -d "$GOESTOOLS_DIR/.git" ]]; then
+    echo "Cloning pietern/goestools at $PINNED_SHA..."
+    git clone https://github.com/pietern/goestools.git "$GOESTOOLS_DIR"
+    git -C "$GOESTOOLS_DIR" checkout --detach "$PINNED_SHA"
+fi
+
+ACTUAL_SHA="$(git -C "$GOESTOOLS_DIR" rev-parse HEAD)"
+if [[ "$ACTUAL_SHA" != "$PINNED_SHA" ]]; then
+    echo "ERROR: expected goestools SHA $PINNED_SHA, got $ACTUAL_SHA" >&2
+    exit 1
+fi
+
+if [[ ! -f "$GOESTOOLS_DIR/vendor/libcorrect/CMakeLists.txt" ]]; then
+    echo "Initializing vendor/libcorrect submodule at $PINNED_LIBCORRECT_SHA..."
+    git -C "$GOESTOOLS_DIR" submodule update --init --depth 1 vendor/libcorrect
+fi
+
+ACTUAL_LC_SHA="$(git -C "$GOESTOOLS_DIR/vendor/libcorrect" rev-parse HEAD)"
+if [[ "$ACTUAL_LC_SHA" != "$PINNED_LIBCORRECT_SHA" ]]; then
+    echo "ERROR: expected vendor/libcorrect SHA $PINNED_LIBCORRECT_SHA, got $ACTUAL_LC_SHA" >&2
+    exit 1
+fi
+
+echo "Verified pietern/goestools @ $ACTUAL_SHA (vendor/libcorrect @ $ACTUAL_LC_SHA)."
