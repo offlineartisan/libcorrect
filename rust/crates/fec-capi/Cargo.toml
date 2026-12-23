@@ -1,0 +1,17 @@
+[package]
+name = "fec-capi"
+description = "libfec compatibility layer of libcorrect"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "fec"
+crate-type = ["cdylib", "staticlib"]
+doc = false
+test = false
+
+[dependencies]
+libcorrect.workspace = true

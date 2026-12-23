@@ -1,0 +1,12 @@
+[package]
+name = "difftest"
+description = "Compares this library with the C library it replaces"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+libcorrect.workspace = true

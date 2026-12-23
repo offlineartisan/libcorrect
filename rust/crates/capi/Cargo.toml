@@ -1,0 +1,17 @@
+[package]
+name = "correct-capi"
+description = "C ABI of libcorrect: a drop-in replacement for libcorrect.so and libcorrect.a"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "correct"
+crate-type = ["cdylib", "staticlib"]
+doc = false
+test = false
+
+[dependencies]
+libcorrect.workspace = true
